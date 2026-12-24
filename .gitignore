@@ -1,0 +1,35 @@
+# Private working files: must never reach GitHub
+prompts/
+MORNING_REPORT.md
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local data and generated reports
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+reports/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

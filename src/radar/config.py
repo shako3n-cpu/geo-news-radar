@@ -1,0 +1,56 @@
+"""Settings: read from the .env file or from environment variables.
+
+Every name starts with RADAR_. Without this prefix, a general ANTHROPIC_API_KEY
+that is already set on the computer could be used by mistake.
+"""
+
+from pydantic import Field, SecretStr, ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ConfigError(Exception):
+    """A problem in the settings that the user can fix."""
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_prefix="RADAR_",
+        extra="ignore",
+        # Do not repeat the wrong value in error messages: it could be a key.
+        hide_input_in_errors=True,
+    )
+
+    # SecretStr shows "**********" when it is printed.
+    # The default is empty because some commands work without any keys.
+    anthropic_api_key: SecretStr = SecretStr("")
+    telegram_bot_token: SecretStr = SecretStr("")
+    telegram_chat_id: SecretStr = SecretStr("")
+
+    claude_model: str = "claude-sonnet-5-6"
+    daily_budget_usd: float = Field(default=0.50, gt=0)
+
+
+def load_settings() -> Settings:
+    """Read the settings, or stop with a message that names the wrong ones."""
+    try:
+        return Settings()
+    except ValidationError as error:
+        problems = []
+        for item in error.errors():
+            name = "RADAR_" + str(item["loc"][0]).upper()
+            problems.append(f"{name}: {item['msg']}")
+        # "from None" hides the original error, so its details are not printed.
+        raise ConfigError("Wrong settings in .env: " + "; ".join(problems)) from None
+
+
+def require_secret(value: SecretStr, name: str) -> str:
+    """Return the real text of a secret, or stop if it is empty.
+
+    Example: require_secret(settings.anthropic_api_key, "RADAR_ANTHROPIC_API_KEY")
+    """
+    text = value.get_secret_value().strip()
+    if not text:
+        raise ConfigError(f"{name} is missing. Add it to the .env file (see .env.example).")
+    return text
