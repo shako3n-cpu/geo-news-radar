@@ -54,11 +54,9 @@ def ask_for_predictions(
     """Ask Claude about the items that have no answer yet."""
     model = predictions.model
     for batch in batched(get_missing(sample, predictions), BATCH_SIZE):
-        # Only the news goes to Claude, never the topic that the person chose.
-        items = {
-            number: NewsItem(**item.model_dump(exclude={"topic"}))
-            for number, item in enumerate(batch, start=1)
-        }
+        # build_message() in analyze.py sends only the source, the title and the description,
+        # so Claude never sees the topic that the person chose.
+        items: dict[int, NewsItem] = dict(enumerate(batch, start=1))
         good = ask_about_items(client, connection, items, model, daily_budget)
         for number, analysis in good.items():
             predictions.topics[items[number].link] = analysis.topic
