@@ -112,3 +112,13 @@ def test_deleted_item_takes_its_analysis_along() -> None:
     db.save_failure(connection, 1, NOW)
     db.delete_old_items(connection, NOW + timedelta(days=31))
     assert connection.execute("SELECT COUNT(*) FROM analyses").fetchone() == (0,)
+
+
+def test_one_site_cannot_take_all_the_places() -> None:
+    connection = db.open_database(FILE)
+    save(connection, [make_item(number) for number in range(1, 31)])  # 30 new items from "Test"
+    older = [make_item(number, NOW - timedelta(hours=number)) for number in (41, 42)]
+    save(connection, [item.model_copy(update={"source": "Other"}) for item in older])
+    chosen = [item.source for item in db.get_new_items(connection, 5).values()]
+    assert chosen == ["Test", "Other", "Test", "Other", "Test"]
+    assert db.count_new_items(connection) == 32

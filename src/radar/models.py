@@ -32,8 +32,9 @@ LINK_PATTERN = re.compile(
 )
 
 # Summaries that talk about the text ("according to the title") and not about the news.
+# "(?!სტ)": "სტატია" is an article, but "სტატისტიკა" (statistics) is normal news.
 ABOUT_THE_TEXT = re.compile(
-    r"(?:^|[.!?]\s+)(?:სათაურ|აღწერ|მასალ|სტატი|ტექსტ)\w*\s+(?:ასევე\s+)?"
+    r"(?:^|[.!?]\s+)(?:სათაურ|აღწერ|მასალ|სტატი(?!სტ)|ტექსტ)\w*\s+(?:ასევე\s+)?"
     r"(?:მიხედვით|თანახმად|ნახსენებ|ნათქვამ|აღნიშნ|ეხება|განიხილავ)"
 )
 

@@ -229,3 +229,18 @@ def test_redirect_of_an_icon_counts_for_the_hourly_limit(
         db.save_request_time(connection, SOURCE.url, NOW)
     assert not update_icon(connection, SOURCE, NOW)
     assert len(requests) == 2  # the icon and one redirect, together 4 in this hour
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        b"\xff\x01\x00\x40",  # block 01 has no length, but it looks like 64
+        b"\xff",  # an extra 255 before the block with the size
+    ],
+)
+def test_jpeg_cannot_hide_its_real_size(start: bytes) -> None:
+    # A browser finds the huge size. An older version of this program found the small one.
+    huge = make_jpeg(23_000, 23_000)[20:]
+    small = make_jpeg()[20:]
+    for gap in (*range(80), 49_153 - len(huge)):
+        assert get_image_type(b"\xff\xd8" + start + huge + b"\x00" * gap + small) == ""

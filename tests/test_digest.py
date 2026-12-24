@@ -40,7 +40,7 @@ def add_items(
             description="",
         )
         db.save_items(connection, "https://news.example/feed", [item], "", "", now)
-        summary = SUMMARIES[number % len(SUMMARIES)]
+        summary = SUMMARIES[len(title) % len(SUMMARIES)]  # the same title has the same summary
         entry = make_entry(
             number, summary_ka=summary, confidence=confidence, is_ad=is_ad, topic=topic
         )
@@ -148,8 +148,15 @@ def test_digest_is_sent_even_if_the_budget_is_used_up(
 def test_news_with_low_confidence_is_not_sent(chat: list[str]) -> None:
     add_items(APPLES, confidence=0.3)
     result = CliRunner().invoke(cli.app, ["digest"])
-    assert "1 items left out" in result.output
+    assert "Left out 1 items" in result.output
     assert chat == []
+
+
+def test_only_unsure_news_of_the_last_48_hours_is_counted(chat: list[str]) -> None:
+    add_items(APPLES, confidence=0.4)
+    add_items(STUDENTS, confidence=0.4, hours_ago=60)
+    result = CliRunner().invoke(cli.app, ["digest"])
+    assert "Left out 1 items that Claude was not sure of" in result.output
 
 
 def test_ads_are_counted_but_not_sent(chat: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -189,7 +196,7 @@ def test_topic_filter_leaves_items_out_and_counts_them(
 
     result = CliRunner().invoke(cli.app, ["digest"])
     assert "Topic filter left out 2 items from the last 48 hours" in result.output
-    assert "1 items left out, Claude was not sure" in result.output
+    assert "Left out 1 items that Claude was not sure of" in result.output
     assert "Left out 1 ads" in result.output
     assert "Sent 1 stories" in result.output
     assert "სპორტი" in chat[0] and "პოლიტიკა" not in chat[0]

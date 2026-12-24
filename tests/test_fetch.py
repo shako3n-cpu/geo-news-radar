@@ -1,5 +1,7 @@
-"""No test here uses the network: DNS and the web server are replaced with fakes."""
+"""No test here uses the internet: DNS and the web server are replaced with fakes."""
 
+import socket
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -371,6 +373,8 @@ def test_dangerous_or_broken_xml_is_refused(body: bytes) -> None:
         "<item>" + "<a/>" * 100_000 + "<content:encoded/>" * 50_000 + "</item>",
         '<item><title>a</title><guid isPermaLink="' + "&lt;!--" * 200_000 + '"/></item>',
         "<item><title>a</title><link>https://news.example/1</link></item>" * 20_000,
+        "<item>" + "".join(f"<category>{n}</category>" for n in range(100_000)) + "</item>",
+        "".join(f"<category>{n}</category>" for n in range(100_000)),
     ],
 )
 def test_strange_feed_does_not_stop_the_program(items: str) -> None:
@@ -382,3 +386,53 @@ def test_strange_feed_does_not_stop_the_program(items: str) -> None:
 def test_too_many_tags_inside_each_other_are_refused() -> None:
     with pytest.raises(FetchError, match="too many tags"):
         parse_feed(make_feed("<a>" * 50_000 + "</a>" * 50_000), SOURCE, NOW)
+
+
+def test_long_namespace_is_refused() -> None:
+    # The parser copies the namespace into every tag name: 5 MB could become 100 GB.
+    tags = "".join(f"<a{number}/>" for number in range(200))
+    with pytest.raises(FetchError, match="namespace is too long"):
+        parse_feed(f'<rss xmlns="{"a" * 100_000}">{tags}</rss>'.encode(), SOURCE, NOW)
+
+
+def test_item_that_breaks_the_html_parser_does_not_stop_the_others() -> None:
+    good = "<item><title>ა</title><link>https://news.example/1</link></item>"
+    for text in ("<title>&lt;![x[</title>", "<title>ბ</title><description>&lt;![x[</description>"):
+        bad = f"<item>{text}<link>https://news.example/2</link></item>"
+        items, _ = parse_feed(make_feed(bad + good), SOURCE, NOW)
+        assert "https://news.example/1" in [item.link for item in items]
+
+
+def test_atom_and_rss1_items_are_read() -> None:
+    atom = """<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>ა</title>
+        <link rel="replies" href="https://news.example/comments"/>
+        <link href="https://news.example/1"/><summary type="xhtml"><p>ბ <b>გ</b></p></summary>
+        <published>2026-12-24T10:00:00Z</published></entry></feed>"""
+    rss1 = """<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns="http://purl.org/rss/1.0/"><item><title>ა</title>
+        <link>https://news.example/1</link><description>ბ გ</description></item></r:RDF>"""
+    for feed in (atom, rss1):
+        items, skipped = parse_feed(feed.encode(), SOURCE, NOW)
+        assert skipped == 0
+        assert [(item.title, item.link, item.description) for item in items] == [
+            ("ა", "https://news.example/1", "ბ გ")
+        ]
+    assert parse_feed(atom.encode(), SOURCE, NOW)[0][0].published_at.hour == 10
+
+
+def test_strange_header_does_not_stop_the_program() -> None:
+    # A real local server, because the fake transport does not read headers.
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def answer() -> None:
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(10_000)
+                connection.sendall(b"HTTP/1.1 200 OK\r\nX:" + b" " * 90_000 + b"\x00\r\n\r\n")
+                time.sleep(0.2)
+
+        threading.Thread(target=answer, daemon=True).start()
+        start = time.monotonic()
+        with pytest.raises(httpx.HTTPError), fetch.new_client() as client:
+            client.get(f"http://127.0.0.1:{server.getsockname()[1]}/")
+        assert time.monotonic() - start < 5

@@ -114,6 +114,7 @@ def test_summary_about_the_text_is_not_accepted(summary: str) -> None:
         "სათაური მეოთხედ მოიგო „დინამომ“.",
         "ახალი კანონის ტექსტის მიხედვით, გადასახადი შემცირდება.",
         "მთავრობის განცხადების თანახმად, ფასები გაიზარდა.",
+        "სტატისტიკის მიხედვით, მოსახლეობა გაიზარდა.",
     ],
 )
 def test_news_with_similar_words_is_accepted(summary: str) -> None:
@@ -229,7 +230,7 @@ def test_command_sends_each_item_only_once(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(cli, "new_client", lambda api_key: fake.client)
     result = CliRunner().invoke(cli.app, ["analyze"])
     assert result.exit_code == 0
-    assert "7 analysed, 0 failed, 0 not processed" in result.output
+    assert "7 analysed, 0 failed, 0 still waiting" in result.output
     assert "Cost: $0.0140" in result.output
 
     result = CliRunner().invoke(cli.app, ["analyze"])
@@ -244,7 +245,7 @@ def test_command_respects_the_item_limit(monkeypatch: pytest.MonkeyPatch) -> Non
     fake = FakeClaude(make_answer(make_entry(3)))
     monkeypatch.setattr(cli, "new_client", lambda api_key: fake.client)
     result = CliRunner().invoke(cli.app, ["analyze"])
-    assert "1 analysed, 0 failed, 0 not processed" in result.output
+    assert "1 analysed, 0 failed, 2 still waiting" in result.output
 
 
 @pytest.mark.usefixtures("key")
@@ -256,7 +257,7 @@ def test_command_stops_at_the_daily_budget(monkeypatch: pytest.MonkeyPatch) -> N
     result = CliRunner().invoke(cli.app, ["analyze"])
     assert result.exit_code == 0
     assert "Stopped by the daily budget" in result.output
-    assert "5 analysed, 0 failed, 2 not processed" in result.output
+    assert "5 analysed, 0 failed, 2 still waiting" in result.output
     assert len(fake.requests) == 1
 
 
@@ -266,7 +267,7 @@ def test_command_reports_an_api_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "new_client", lambda api_key: FakeClaude(401).client)
     result = CliRunner().invoke(cli.app, ["analyze"])
     assert result.exit_code == 1
-    assert "0 analysed, 0 failed, 1 not processed" in result.output
+    assert "0 analysed, 0 failed, 1 still waiting" in result.output
 
 
 def test_command_needs_a_key() -> None:

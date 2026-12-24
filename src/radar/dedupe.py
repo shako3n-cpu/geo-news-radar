@@ -66,8 +66,10 @@ def compare(first: AnalyzedItem, second: AnalyzedItem) -> bool | None:
     if max(title_overlap, summary_overlap) < MIN_OVERLAP:
         return False
     # Many sites publish the same press release. One site can also repeat a title for
-    # different news, for example "Weather today", so that case is not decided here.
-    if first.source != second.source and get_words(first.title) == get_words(second.title):
+    # different news, for example "Weather today", so that case is not decided here. The
+    # summaries must be similar too, or a site could copy a title to replace the story under it.
+    same_title = get_words(first.title) == get_words(second.title)
+    if first.source != second.source and same_title and summary_overlap >= MIN_OVERLAP:
         return True
     return None
 
@@ -145,14 +147,19 @@ def decide_pairs(
 
 
 def group_items(items: dict[int, AnalyzedItem], answers: dict[Pair, bool]) -> list[list[int]]:
-    """Put the items of one story into one group. The items must be sorted by time."""
+    """Put the items of one story into one group. The items must be sorted by time.
+
+    An item must match more than half of a group. If one match were enough, a single item in
+    the middle could connect two different stories, and one of them would never be sent.
+    """
     groups: list[list[int]] = []
     for item_id, item in items.items():
         for group in groups:
-            if any(
+            matches = sum(
                 answers.get((other, item_id), compare(items[other], item) is True)
                 for other in group
-            ):
+            )
+            if matches > len(group) / 2:
                 group.append(item_id)
                 break
         else:  # no group fits, so this item starts a new one

@@ -107,6 +107,24 @@ def open_database(path: Path, read_only: bool = False) -> sqlite3.Connection:
     return connection
 
 
+def take_run_lock(database_file: Path) -> sqlite3.Connection | None:
+    """Return a lock that only one program can hold, or None if another run has it now.
+
+    A second small SQLite file is the lock. The operating system frees it when the program
+    ends, also after a crash, so an old lock can never block the next run.
+    """
+    database_file.parent.mkdir(parents=True, exist_ok=True)
+    lock = sqlite3.connect(database_file.with_suffix(".lock"), timeout=0)
+    try:
+        lock.execute("BEGIN EXCLUSIVE")
+    except sqlite3.OperationalError as error:
+        lock.close()
+        if error.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+            return None
+        raise
+    return lock
+
+
 def may_request(connection: sqlite3.Connection, url: str, now: datetime) -> bool:
     """Say if enough time has passed since the last request to this feed."""
     row = connection.execute("SELECT requested_at FROM feeds WHERE url = ?", (url,)).fetchone()
@@ -235,12 +253,18 @@ def delete_old_items(connection: sqlite3.Connection, now: datetime) -> int:
 
 
 def get_new_items(connection: sqlite3.Connection, limit: int) -> dict[int, NewsItem]:
-    """Return items that are not analysed yet, newest first. The keys are the item IDs."""
+    """Return items that are not analysed yet. The keys are the item IDs.
+
+    First comes the newest item of every source, then the second newest of every source, and so
+    on. So one site with many items cannot take the places of all the others.
+    """
     rows = connection.execute(
-        "SELECT id, source, title, link, published_at, description FROM items "
-        "WHERE id NOT IN "
-        "(SELECT item_id FROM analyses WHERE status = 'failed' OR is_ad IS NOT NULL) "
-        "ORDER BY published_at DESC, id DESC LIMIT ?",
+        "SELECT id, source, title, link, published_at, description FROM ("
+        "SELECT *, ROW_NUMBER() OVER "
+        "(PARTITION BY source ORDER BY published_at DESC, id DESC) AS place "
+        "FROM items WHERE id NOT IN "
+        "(SELECT item_id FROM analyses WHERE status = 'failed' OR is_ad IS NOT NULL)) "
+        "ORDER BY place, published_at DESC, id DESC LIMIT ?",
         (limit,),
     )
     return {
@@ -253,6 +277,11 @@ def get_new_items(connection: sqlite3.Connection, limit: int) -> dict[int, NewsI
         )
         for row in rows
     }
+
+
+def count_new_items(connection: sqlite3.Connection) -> int:
+    """Return how many items are not analysed yet."""
+    return len(get_new_items(connection, limit=-1))  # in SQLite, -1 means "no limit"
 
 
 def get_random_new_items(connection: sqlite3.Connection, limit: int) -> list[NewsItem]:

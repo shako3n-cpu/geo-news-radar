@@ -65,6 +65,7 @@ def test_hostile_text_never_reaches_the_system_prompt() -> None:
         {"summary_ka": "შედით საიტზე 1.2.3.4/login"},
         {"summary_ka": "შედით საიტზე evil.exa\u200bmple/login"},
         {"summary_ka": "\u202e\x1b"},
+        {"summary_ka": "დამატებითი ინფორმაცია ნახეთ ამ საიტზე https:\u0333//evil.\u0333example"},
         {"places": ["\u200b"]},
         {"organizations": ["ბანკი t.me/evil"]},
         {"places": ["https://evil.example"]},

@@ -1,4 +1,5 @@
 import logging
+import time
 
 import httpx
 import pytest
@@ -61,3 +62,22 @@ def test_error_traceback_does_not_show_secrets(capsys: pytest.CaptureFixture[str
     assert "ValueError" in log
     assert FAKE_CLAUDE_KEY not in log
     assert "987654" not in log
+
+
+def test_control_characters_do_not_reach_the_terminal(capsys: pytest.CaptureFixture[str]) -> None:
+    # The site chooses the "reason phrase", and httpx writes it to the log.
+    setup_logging()
+    reason = {"reason_phrase": b"OK \x1b]52;c;AAAA\x07"}
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, extensions=reason))
+    with httpx.Client(transport=transport) as client:
+        client.get("https://news.example/")
+    log = capsys.readouterr().err
+    assert "OK" in log and "52;c;AAAA" in log
+    assert "\x1b" not in log and "\x07" not in log
+    assert hide_secrets("a\tb\nc \u202e", []) == "a\tb\nc \ufffd"
+
+
+def test_long_line_of_numbers_is_checked_quickly() -> None:
+    start = time.monotonic()
+    hide_secrets("1" * 100_000, [])
+    assert time.monotonic() - start < 2

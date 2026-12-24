@@ -13,12 +13,14 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import islice
 
-# The reading is done by defusedxml. These three cannot read XML.
-from xml.etree.ElementTree import Element, ParseError, tostring  # nosec B405
+# The reading is done by defusedxml. These four cannot read XML.
+from xml.etree.ElementTree import Element, ParseError, SubElement, tostring  # nosec B405
 
 import defusedxml.ElementTree
 import feedparser
+import httpcore
 import httpx
 
 from radar.clean import MAX_INPUT, clean_text
@@ -30,6 +32,11 @@ TOTAL_SECONDS = 30  # the longest time for a whole download, redirects included
 MAX_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 3
 MAX_ITEMS = 100
+MAX_NAMESPACE = 200
+
+# One strange header line of 100 KB keeps the HTTP library busy for a minute, and nothing can
+# interrupt it. So all headers of an answer together can have 16 KB (the default is 100 KB).
+httpcore.HTTP11Connection.MAX_INCOMPLETE_EVENT_SIZE = 16 * 1024
 
 REDIRECT_CODES = {301, 302, 303, 307, 308}
 
@@ -37,14 +44,15 @@ REDIRECT_CODES = {301, 302, 303, 307, 308}
 # that is hidden inside them.
 PUBLIC_IPV6 = ipaddress.ip_network("2000::/3")
 
-# Tags with the full article. We remove them, because we never store full articles.
-FULL_TEXT_TAGS = {
-    "{http://purl.org/rss/1.0/modules/content/}encoded",
-    "{http://www.w3.org/2005/Atom}content",
+# The names of the tags in RSS 2.0, RSS 1.0 and Atom.
+RSS1 = "{http://purl.org/rss/1.0/}"
+ATOM = "{http://www.w3.org/2005/Atom}"
+ITEM_TAGS = {"item", f"{RSS1}item", f"{ATOM}entry"}
+KEPT_TAGS = {
+    *("title", "link", "guid", "description", "pubDate"),
+    *(f"{RSS1}title", f"{RSS1}link", f"{RSS1}description"),
+    *(f"{ATOM}title", f"{ATOM}link", f"{ATOM}id", f"{ATOM}summary", f"{ATOM}published"),
 }
-
-# One news item in RSS 2.0, RSS 1.0 and Atom.
-ITEM_TAGS = {"item", "{http://purl.org/rss/1.0/}item", "{http://www.w3.org/2005/Atom}entry"}
 
 
 class FetchError(Exception):
@@ -161,7 +169,9 @@ def request_in_time(
     except TimeoutError:
         raise FetchError(f"the download took longer than {TOTAL_SECONDS} seconds") from None
     except (httpx.HTTPError, httpx.InvalidURL) as error:
-        raise FetchError(f"download failed: {type(error).__name__}: {error}") from error
+        # The text can come from the site. "!r" makes strange characters visible.
+        details = str(error)[:200]
+        raise FetchError(f"download failed: {type(error).__name__}: {details!r}") from error
 
 
 def request_once(
@@ -218,14 +228,16 @@ def parse_feed(body: bytes, source: Source, now: datetime) -> tuple[list[NewsIte
     """Read the items of a feed. Also return how many bad items were skipped."""
     try:
         # A DTD can define entities that read local files or fill the memory.
-        root = defusedxml.ElementTree.fromstring(body, forbid_dtd=True)
+        parser = defusedxml.ElementTree.DefusedXMLParser(forbid_dtd=True)
+        parser.parser.StartNamespaceDeclHandler = check_namespace
+        parser.feed(body)
+        root = parser.close()
     except (ParseError, ValueError, LookupError) as error:
         # defusedxml errors are ValueErrors. LookupError means an unknown text encoding.
         raise FetchError(f"bad XML: {type(error).__name__}") from error
 
-    make_small(root)
     try:
-        small_body = tostring(root, encoding="utf-8")
+        small_body = tostring(make_small(root), encoding="utf-8")
     except RecursionError:
         raise FetchError("bad XML: too many tags inside each other") from None
     # BytesIO, because feedparser would treat plain text as a file name or a URL.
@@ -251,26 +263,38 @@ def parse_feed(body: bytes, source: Source, now: datetime) -> tuple[list[NewsIte
     return items, skipped
 
 
-def make_small(root: Element) -> None:
-    """Remove full articles, extra items and very long texts.
+def check_namespace(prefix: str | None, address: str) -> None:
+    """Refuse a long namespace. The parser copies it into the name of every tag, so a feed of
+    5 MB could fill the memory."""
+    if len(address or "") > MAX_NAMESPACE:
+        raise FetchError("bad XML: a namespace is too long")
 
-    Some strange texts take feedparser minutes, so it must never see a long one.
+
+def make_small(root: Element) -> Element:
+    """Copy only what we need: the first items, and in each one a few short plain texts.
+
+    Many tags or strange texts take feedparser minutes or hours, so it must never see them.
+    Full articles are left out too, because their tags are not in the list.
     """
-    items = 0
-    for parent in root.iter():
-        children = []
-        for child in parent:
-            if child.tag in ITEM_TAGS:
-                items += 1
-                if items > MAX_ITEMS:
-                    continue
-            if child.tag not in FULL_TEXT_TAGS:
-                children.append(child)
-        parent[:] = children
-        parent.text = (parent.text or "")[:MAX_INPUT]
-        parent.tail = (parent.tail or "")[:MAX_INPUT]
-        for name, value in parent.attrib.items():
-            parent.attrib[name] = value[:MAX_INPUT]
+    small = Element(root.tag, {"version": "2.0"})
+    items = (tag for tag in root.iter() if tag.tag in ITEM_TAGS)
+    for item in islice(items, MAX_ITEMS):
+        small_item = SubElement(small, item.tag)
+        done = set()
+        for child in item:
+            # Atom has more kinds of links, for example to the comments.
+            is_other_link = child.get("rel", "alternate") != "alternate"
+            if child.tag not in KEPT_TAGS or child.tag in done or is_other_link:
+                continue
+            done.add(child.tag)
+            attributes: dict[str, str] = {
+                name: child.attrib[name][:MAX_INPUT]
+                for name in ("href", "isPermaLink", "type")
+                if name in child.attrib
+            }
+            text = "".join(islice(child.itertext(), MAX_INPUT))[:MAX_INPUT]
+            SubElement(small_item, child.tag, attributes).text = text
+    return small
 
 
 def read_date(parsed: time.struct_time | None, now: datetime) -> datetime:

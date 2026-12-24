@@ -15,6 +15,8 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 | Turn on commit checks | `uv run pre-commit install` |
 | Run | `uv run radar --help` |
 | Collect, analyse, send and report in one go (costs money) | `uv run radar run` (plan only: `--dry-run`) |
+| The same, with the output in `data/radar.log` (costs money) | `uv run radar-scheduled` |
+| Automatic runs on Windows, on and off | `scripts/install-schedule.ps1` and `scripts/remove-schedule.ps1` (plan only: `-WhatIf`) |
 | Collect news | `uv run radar collect` (plan only: `--dry-run`) |
 | Analyse with Claude (costs money) | `uv run radar analyze` (plan only: `--dry-run`) |
 | Send the digest to Telegram (may cost a little) | `uv run radar digest` (preview only: `--dry-run`) |
@@ -22,12 +24,10 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 | Label 50 items by hand | `uv run radar label` (progress only: `--dry-run`) |
 | Measure the accuracy (costs money) | `uv run radar eval` (plan only: `--dry-run`) |
 | Test | `uv run pytest` |
-| Lint and format | `uv run ruff check .` and `uv run ruff format .` |
-| Type check | `uv run mypy src tests docs` |
+| Lint, format, types | `uv run ruff check .`, `uv run ruff format .`, `uv run mypy src tests docs` |
 | Security checks | `uv run bandit -r src` and `uv run pip-audit --skip-editable` |
 | Sample report with invented news | `uv run python docs/sample_report.py` |
-| Docker | `docker compose build`, then `docker compose run --rm radar --help` |
-| Check the Docker image | `uv run python tests/check_image.py` |
+| Docker | `docker compose build`, `docker compose run --rm radar --help`, then `uv run python tests/check_image.py` |
 
 ## Structure
 - `src/radar/cli.py`: the `radar` commands
@@ -42,10 +42,11 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 - `src/radar/words.py`: Georgian dates, topic emoji and the topic names for `.env`
 - `src/radar/icons.py`: icons of the sources, only PNG, JPEG or ICO
 - `src/radar/report.py`: HTML report, with its page, style and script in `templates/`
-- `src/radar/label.py`: the hand-labelled sample
-- `src/radar/evaluate.py`: compares Claude's topics with the labels
+- `src/radar/label.py`, `src/radar/evaluate.py`: the hand-labelled sample, and Claude's topics compared with it
 - `src/radar/budget.py`: spending limit
 - `src/radar/logsafe.py`: hides secrets in logs
+- `src/radar/scheduled.py`: `radar run` for Task Scheduler and cron, with a log file
+- `scripts/`: PowerShell scripts for Windows Task Scheduler
 - `tests/`: tests, `evals/`: hand-labelled sample (not in git), `docs/`: sample report and its pictures
 - `sources.toml`: RSS sources and allowed domains
 - `Dockerfile`, `compose.yaml`, `.github/`: Docker and the checks on GitHub

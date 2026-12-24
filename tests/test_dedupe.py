@@ -48,6 +48,10 @@ def make(title: str, source: str = "One", hours_ago: float = 1, summary: str = "
     )
 
 
+# Two sites that tell the same story also have similar summaries.
+SAME = "ერთი ორი სამი ოთხი"
+
+
 def pair_answer(*entries: tuple[int, object]) -> str:
     return json.dumps({"pairs": [{"pair_id": n, "same_story": same} for n, same in entries]})
 
@@ -57,10 +61,9 @@ def pair_answer(*entries: tuple[int, object]) -> str:
 
 def test_same_title_on_two_sites_is_the_same_story() -> None:
     # A site can add "(რ)" to advertising, and the sites use different quotation marks.
-    first = make('"მწვანე ფანქარი" ხვალ გამარჯვებულებს აჯილდოებს!', "One")
-    assert (
-        compare(first, make("„მწვანე ფანქარი” ხვალ გამარჯვებულებს აჯილდოებს! (რ)", "Two")) is True
-    )
+    first = make('"მწვანე ფანქარი" ხვალ გამარჯვებულებს აჯილდოებს!', "One", summary=SAME)
+    title = "„მწვანე ფანქარი” ხვალ გამარჯვებულებს აჯილდოებს! (რ)"
+    assert compare(first, make(title, "Two", summary=SAME)) is True
 
 
 def test_same_title_on_one_site_is_not_decided_by_the_rules() -> None:
@@ -84,8 +87,8 @@ def test_similar_summaries_are_a_question_for_claude() -> None:
 
 @pytest.mark.parametrize(("hours", "expected"), [(48, True), (48.1, False)])
 def test_48_hour_window(hours: float, expected: bool) -> None:
-    first = make(APPLES, "One", hours_ago=hours + 1)
-    assert compare(first, make(APPLES, "Two", hours_ago=1)) is expected
+    first = make(APPLES, "One", hours_ago=hours + 1, summary=SAME)
+    assert compare(first, make(APPLES, "Two", hours_ago=1, summary=SAME)) is expected
 
 
 def test_overlap_ignores_word_endings_and_punctuation() -> None:
@@ -192,9 +195,27 @@ def test_hostile_title_stays_inside_the_data() -> None:
 # --- Groups ---
 
 
-def test_group_joins_items_through_a_third_one() -> None:
+def test_item_must_match_more_than_half_of_a_group() -> None:
     items = {1: make(STUDENTS), 2: make(APPLES), 3: make(PUPILS), 4: make(BRIDGE)}
-    assert group_items(items, {(1, 3): True, (3, 4): True}) == [[1, 3, 4], [2]]
+    assert group_items(items, {(1, 3): True, (3, 4): True}) == [[1, 3], [2], [4]]
+    assert group_items(items, {(1, 3): True, (3, 4): True, (1, 4): True}) == [[1, 3, 4], [2]]
+
+
+def test_item_in_the_middle_cannot_hide_another_story() -> None:
+    # A hostile site sent item 1. Its item 2 connects that story with a real one, item 3.
+    items = {
+        1: make(STUDENTS, "Bad", hours_ago=3, summary=SAME),
+        2: make(APPLES, "Bad", hours_ago=2, summary=SAME),
+        3: make(APPLES, "Good", hours_ago=1, summary=f"{SAME} ხუთი"),
+    }
+    assert compare(items[2], items[3]) is True
+    answers = {(1, 2): True, (1, 3): False}
+    assert find_new_stories(items, {1}, answers, NOW) == [[3]]
+
+
+def test_copied_title_with_another_summary_is_not_merged_by_the_rules() -> None:
+    real = make(APPLES, "Good", summary=SAME)
+    assert compare(make(APPLES, "Bad", hours_ago=2, summary="სულ სხვა ტექსტი"), real) is None
 
 
 def test_unsure_pair_without_an_answer_stays_apart() -> None:
@@ -202,7 +223,10 @@ def test_unsure_pair_without_an_answer_stays_apart() -> None:
 
 
 def test_story_is_not_sent_again_when_another_site_repeats_it() -> None:
-    items = {1: make(APPLES, "One", hours_ago=60), 2: make(APPLES, "Two", hours_ago=20)}
+    items = {
+        1: make(APPLES, "One", hours_ago=60, summary=SAME),
+        2: make(APPLES, "Two", hours_ago=20, summary=SAME),
+    }
     assert find_new_stories(items, {1}, {}, NOW) == []
     assert find_new_stories(items, set(), {}, NOW) == [[1, 2]]
 

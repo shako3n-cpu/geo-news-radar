@@ -29,6 +29,9 @@ RETRY_AFTER = timedelta(days=1)  # when we have no icon yet
 
 # The JPEG blocks that contain the width and height: baseline, extended and progressive.
 JPEG_SIZE_BLOCKS = {0xC0, 0xC1, 0xC2}
+# The blocks that can come before it. All of them have a length. Browsers and this program
+# could read other blocks differently, and then we would check the wrong size.
+JPEG_OTHER_BLOCKS = {0xC4, 0xDB, 0xDD, 0xFE, *range(0xE0, 0xF0)}
 
 
 def get_image_type(body: bytes) -> str:
@@ -61,8 +64,10 @@ def is_jpeg(body: bytes) -> bool:
             height = int.from_bytes(body[start + 5 : start + 7], "big")
             width = int.from_bytes(body[start + 7 : start + 9], "big")
             return is_icon_size(width, height)
-        # The length does not include the first two bytes of the block.
-        start += 2 + int.from_bytes(body[start + 2 : start + 4], "big")
+        length = int.from_bytes(body[start + 2 : start + 4], "big")
+        if body[start + 1] not in JPEG_OTHER_BLOCKS or length < 2:
+            return False
+        start += 2 + length  # the length does not include the first two bytes of the block
     return False
 
 

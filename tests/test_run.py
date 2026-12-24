@@ -7,6 +7,7 @@ import typer
 from typer.testing import CliRunner
 
 from radar import cli, fetch, notify
+from radar.config import ConfigError
 
 STEPS = ["collect", "analyze", "digest", "report"]
 KEYS = ["RADAR_ANTHROPIC_API_KEY", "RADAR_TELEGRAM_BOT_TOKEN", "RADAR_TELEGRAM_CHAT_ID"]
@@ -43,6 +44,21 @@ def test_failed_step_does_not_stop_the_others(
     assert [name for name, _ in started] == STEPS
     assert result.exit_code == 1
     assert f"Failed: {broken}\n" in result.output
+
+
+@pytest.mark.parametrize("error", [ConfigError("the price is unknown"), OSError("disk is full")])
+def test_unexpected_error_does_not_stop_the_others(
+    error: Exception, started: list[tuple[str, bool]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(dry_run: bool) -> None:
+        raise error
+
+    monkeypatch.setattr(cli, "analyze", fail)
+    result = CliRunner().invoke(cli.app, ["run"])
+    assert [name for name, _ in started] == ["collect", "digest", "report"]
+    assert result.exit_code == 1
+    assert str(error) in result.output
+    assert "Failed: analyze\n" in result.output
 
 
 @pytest.mark.parametrize("missing", KEYS)

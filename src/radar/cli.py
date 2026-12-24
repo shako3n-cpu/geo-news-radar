@@ -1,4 +1,4 @@
-"""The "radar" command. Each stage of the project adds its own commands here."""
+"""The "radar" command and everything that it can do."""
 
 import logging
 import sqlite3
@@ -68,7 +68,7 @@ def collect(
     with closing(db.open_database(settings.database_file, read_only=dry_run)) as connection:
         for source in sources:
             if not db.may_request(connection, source.url, now):
-                typer.echo(f"{source.name}: skipped, last request was under 15 minutes ago")
+                typer.echo(f"{source.name}: skipped, the last requests were too recent")
                 continue
             if dry_run:
                 typer.echo(f"{source.name}: would request {source.url}")
@@ -158,7 +158,8 @@ def analyze(
             api_failed = True
 
         spent = db.get_spent_today(connection, datetime.now(UTC))
-        typer.echo(f"{done} analysed, {failed} failed, {len(items) - done - failed} not processed")
+        waiting = db.count_new_items(connection)
+        typer.echo(f"{done} analysed, {failed} failed, {waiting} still waiting")
         typer.echo(f"Cost: ${spent - before:.4f}. Spent today: ${spent:.4f} of ${limit:.2f}")
     if api_failed:
         raise typer.Exit(1)
@@ -185,11 +186,12 @@ def load_news(
 
     fresh = [item for item in analyzed.values() if item.published_at >= now - dedupe.WINDOW]
     ads = sum(item.is_ad for item in fresh)
+    unsure = sum(not item.is_ad and item.confidence < MIN_CONFIDENCE for item in fresh)
     off_topic = sum(
         not item.is_ad and item.confidence >= MIN_CONFIDENCE and item.topic not in topics
         for item in fresh
     )
-    return items, LeftOut(ads=ads, unsure=len(news) - len(sure), off_topic=off_topic)
+    return items, LeftOut(ads=ads, unsure=unsure, off_topic=off_topic)
 
 
 def show_topic_filter(topics: list[Topic], off_topic: int) -> None:
@@ -212,7 +214,7 @@ def digest(
     with closing(db.open_database(settings.database_file, read_only=dry_run)) as connection:
         items, left_out = load_news(connection, settings.topics, now)
         if left_out.unsure:
-            typer.echo(f"{left_out.unsure} items left out, Claude was not sure of them")
+            typer.echo(f"Left out {left_out.unsure} items that Claude was not sure of")
         show_topic_filter(settings.topics, left_out.off_topic)
         ads_line = f"Left out {left_out.ads} ads from the last 48 hours"
         sent = db.get_sent_ids(connection)
@@ -359,7 +361,18 @@ def run(
         require_secret(settings.anthropic_api_key, "RADAR_ANTHROPIC_API_KEY")
         require_secret(settings.telegram_bot_token, "RADAR_TELEGRAM_BOT_TOKEN")
         require_secret(settings.telegram_chat_id, "RADAR_TELEGRAM_CHAT_ID")
+        lock = db.take_run_lock(settings.database_file)
+        if lock is None:
+            typer.echo("Error: another radar run is still working. Nothing was done.", err=True)
+            raise typer.Exit(1)
+        with closing(lock):
+            run_steps(dry_run=False)
+    else:
+        run_steps(dry_run=True)
 
+
+def run_steps(dry_run: bool) -> None:
+    """Start the four steps in order. A step that fails does not stop the others."""
     steps = {"collect": collect, "analyze": analyze, "digest": digest, "report": report}
     failed = []
     for name, step in steps.items():
@@ -371,6 +384,12 @@ def run(
             # that is in the database.
             if stop.exit_code != 0:
                 failed.append(name)
+        except ConfigError as error:
+            typer.echo(f"Error: {hide_secrets(str(error), [])}", err=True)
+            failed.append(name)
+        except Exception:
+            logging.exception("%s: unexpected error", name)
+            failed.append(name)
     if failed:
         typer.echo(f"\nFailed: {', '.join(failed)}", err=True)
         raise typer.Exit(1)

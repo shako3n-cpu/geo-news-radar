@@ -68,6 +68,7 @@ def test_summary_cannot_create_links_or_new_lines() -> None:
     assert "@\u2060evil" in text
     assert "evil❤.\u2060ws" in format_story([make(summary_ka="ნახე evil❤.ws")])
     assert "19.7 ლარი.\n" in text  # numbers do not change
+    assert "93.\u2060184.215.14" in format_story([make(summary_ka="ნახე 93.184.215.14")])
     assert text.count("\n") == 3  # after the summary, and two at the end
 
 

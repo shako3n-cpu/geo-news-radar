@@ -43,8 +43,12 @@ class TextCollector(HTMLParser):
 def clean_text(html: str, limit: int) -> str:
     """Return the plain text of some HTML, not longer than the limit."""
     collector = TextCollector()
-    collector.feed(html[:MAX_INPUT])
-    collector.close()
+    try:
+        collector.feed(html[:MAX_INPUT])
+        collector.close()
+    except AssertionError:
+        # Python 3.12 gives up on text such as "<![x[". One bad item must not stop the feed.
+        return ""
     text = make_one_line("".join(collector.parts))
     text = WORDPRESS_ENDING.sub("", text).strip()
     return shorten(text, limit)
@@ -52,8 +56,11 @@ def clean_text(html: str, limit: int) -> str:
 
 def make_one_line(text: str) -> str:
     """Remove invisible characters, and turn many spaces and new lines into one space."""
-    # Category "C" has the characters that reverse the text or control the terminal.
-    text = "".join(c for c in text if c.isspace() or unicodedata.category(c)[0] != "C")
+    # Category "C" has the characters that reverse the text or control the terminal. "M" has the
+    # marks above and below letters. Telegram removes some of them, so they could hide a link.
+    # NFC first turns a letter with a normal mark, such as "é", into one character.
+    text = unicodedata.normalize("NFC", text)
+    text = "".join(c for c in text if c.isspace() or unicodedata.category(c)[0] not in "CM")
     return " ".join(text.split())
 
 
