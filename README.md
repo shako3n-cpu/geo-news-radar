@@ -1,0 +1,147 @@
+# Geo News Radar
+
+Collects news from the RSS feeds of Georgian websites, summarises and sorts each item with the Claude API, merges duplicate stories, and gives you a Telegram digest and a local HTML report.
+
+*ქართულად: პროგრამა აგროვებს ქართული საიტების სიახლეებს, Claude-ის დახმარებით აჯამებს და თემებად ყოფს, დუბლიკატებს აერთიანებს და დაიჯესტს Telegram-ში გზავნის.*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/report-dark.png">
+  <img src="docs/report-light.png" alt="The HTML report: statistics at the top, topic and source filters on the left, and news cards grouped by topic">
+</picture>
+
+*The news and the site names in this picture are invented. `docs/sample_report.py` creates the page.*
+
+## What it does
+
+The same story is often on several sites, between advertising and topics you do not follow. This program reads the feeds for you and leaves one short Georgian summary per story, with a link to every source.
+
+```mermaid
+flowchart LR
+    RSS[RSS feeds] -->|safe download| Collect[radar collect]
+    Collect -->|plain text| DB[(SQLite)]
+    DB --> Analyze[radar analyze]
+    Analyze <-->|JSON, checked| Claude[Claude API]
+    Analyze --> DB
+    DB --> Merge[merge duplicates<br>leave out ads<br>topic filter]
+    Merge -->|radar digest| Telegram
+    Merge -->|radar report| HTML[local HTML page]
+```
+
+Simple rules decide most duplicates. `radar digest` asks Claude only about the pairs that the rules cannot decide.
+
+| Command | What it does | Costs money |
+|---|---|---|
+| `radar collect` | Collects new items | no |
+| `radar analyze` | Writes a summary, topic, organisations and places for each new item | yes |
+| `radar digest` | Sends the new stories to Telegram | a little, for unclear duplicates |
+| `radar report` | Creates the HTML report | no |
+| `radar label` | Lets you choose the topic of 50 items by hand | no |
+| `radar eval` | Compares Claude's topics with yours | yes |
+
+Every command has `--dry-run`: it shows the plan and does not pay, send or save anything.
+
+## How to run it
+
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/). It installs Python 3.12 if you do not have it.
+
+**1. Without any keys**
+
+```bash
+git clone https://github.com/shako3n-cpu/geo-news-radar.git
+cd geo-news-radar
+uv sync
+uv run radar collect --dry-run
+uv run radar collect
+uv run radar analyze --dry-run
+uv run python docs/sample_report.py
+```
+
+The last command saves the page from the picture above as `reports/sample.html`. Open it in a browser.
+
+**2. With your keys**
+
+Copy `.env.example` to `.env` and fill in the first three lines:
+
+- a Claude API key from the [Claude Console](https://platform.claude.com/), made only for this project. Set a spending limit there too.
+- the token of a new Telegram bot from [@BotFather](https://t.me/BotFather).
+- the ID of your own chat, not of the bot. Send `/start` to your bot first, or it is not allowed to write to you.
+
+```bash
+uv run radar analyze
+uv run radar digest --dry-run
+uv run radar digest
+uv run radar report
+```
+
+`RADAR_TOPICS` in `.env` chooses the topics in the digest and the report, for example `RADAR_TOPICS=technology,sport,culture`. All items are still analysed and stored, and the program says how many the filter left out.
+
+**With Docker instead of uv**
+
+```bash
+docker compose build
+docker compose run --rm radar collect --dry-run
+docker compose run --rm radar collect
+docker compose run --rm radar report
+```
+
+The database and `report.html` are in the `data` folder. On Linux, run `mkdir -p data` first: the program has user ID 1000 and needs a folder that this user can write to. `radar label` and `radar eval` are not set up for Docker.
+
+## Security
+
+| Risk | Protection |
+|---|---|
+| Leaked keys | Only in `.env`, hidden in logs, `gitleaks` before every commit and in CI |
+| Links into the local network (SSRF) | `https` only, listed domains only, public IP addresses only, every redirect checked |
+| Dangerous XML and files | No DTDs or entities, size and time limits, real file type of icons checked |
+| Prompt injection | News is sent as data, the model has no tools, every answer is checked, links never come from the model |
+| Code in news text | Everything is escaped, and the report has a strict Content Security Policy |
+| High costs | A daily limit, checked before every call to Claude ($0.50 by default) |
+| Docker | Not root, read-only, one writable folder, no `.env` in the image |
+
+Prompt injection can be made harder, but not impossible. [SECURITY.md](SECURITY.md) has all threats, the test for each one, and the risk that is left.
+
+## Accuracy
+
+**Not measured yet.** I do not know how often Claude chooses the right topic, or how often duplicates are merged correctly.
+
+The tools for the topics are ready: `radar label` and `radar eval` compare Claude with 50 items labelled by hand. The labels do not exist yet. When they do, the result will be here. The sample itself stays out of this repository, because it contains titles and descriptions from the news sites.
+
+## Real costs
+
+Measured on 24 December 2026 with `claude-sonnet-5-6`, at $2 per million input tokens and $10 per million output tokens:
+
+| What | Cost |
+|---|---|
+| Analysing 40 items, 8 calls | $0.1349, about $0.0034 per item |
+| Checking 17 possible duplicates, 1 call | $0.0129 |
+| All calls during the development so far | $0.3238 |
+
+## Known limits
+
+- There is no single command for everything and no schedule. You run the commands one by one.
+- Only five sources, and their range of views is narrow. I found no working RSS feed for pro-government media or the public broadcaster.
+- Claude sees only the title and the short RSS description. Publika sends only titles, so its summaries are very short.
+- Summaries can be wrong. The link to the original is always there.
+- If Claude is not sure that an item is advertising, it is shown as news.
+- The limit that decides which items are compared as duplicates is an estimate, not a measured value.
+- If the connection breaks while a Telegram message is being sent, it is not sent again. A message can be lost, but it never arrives twice.
+- The buttons of the report were tested by hand, not by automatic tests.
+
+## Checks
+
+```bash
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src tests docs
+uv run bandit -r src
+uv run pip-audit --skip-editable
+```
+
+The tests use no internet, no keys and no money. GitHub Actions runs the same checks, `gitleaks` and a check of the Docker image (`tests/check_image.py`).
+
+## How it was built
+
+This project was built with [Claude Code](https://claude.com/claude-code), which wrote the code and the tests. I set the goals and the rules, and I review the architecture and the results.
+
+License: [MIT](LICENSE)

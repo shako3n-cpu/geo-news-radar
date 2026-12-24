@@ -1,0 +1,9 @@
+# Nothing goes to Docker except the files listed here. So .env can never get into the image.
+*
+!pyproject.toml
+!uv.lock
+!LICENSE
+!sources.toml
+!src
+**/__pycache__
+**/.env*

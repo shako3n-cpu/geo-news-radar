@@ -1,0 +1,67 @@
+# Runs all checks after every push. No real keys are used: the tests need none.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The workflow can only read the code, not change it.
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The long codes fix the exact version. A tag such as "v7" could be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+      - name: Install
+        run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check .
+      - name: Format
+        run: uv run ruff format --check .
+      - name: Types
+        run: uv run mypy src tests docs
+      - name: Tests
+        run: uv run pytest
+      - name: Security of our code (bandit)
+        run: uv run bandit -r src
+      - name: Known problems in the libraries (pip-audit)
+        run: uv run pip-audit --skip-editable
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the whole history, because an old commit can hold a key too
+      - name: Search for keys (gitleaks)
+        run: >
+          docker run --rm -v "$PWD:/repo:ro"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --verbose
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          echo "RADAR_ANTHROPIC_API_KEY=not-a-real-key" > .env
+          docker compose build
+          mkdir -p data
+      - name: Check the image
+        run: python3 tests/check_image.py

@@ -23,11 +23,13 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 | Test | `uv run pytest` |
 | Lint | `uv run ruff check .` |
 | Format | `uv run ruff format .` |
-| Type check | `uv run mypy src tests` |
+| Type check | `uv run mypy src tests docs` |
+| Security checks | `uv run bandit -r src` and `uv run pip-audit --skip-editable` |
+| Sample report with invented news | `uv run python docs/sample_report.py` |
+| Docker | `docker compose build`, then `docker compose run --rm radar --help` |
+| Check the Docker image | `uv run python tests/check_image.py` |
 
 ## Structure
-Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`, `models.py`, `clean.py`, `fetch.py`, `db.py`, `budget.py`, `analyze.py`, `dedupe.py`, `notify.py`, `words.py`, `icons.py`, `report.py`, `label.py`, `evaluate.py`.
-
 - `src/radar/cli.py`: the `radar` commands
 - `src/radar/config.py`: settings from `.env` (every name starts with `RADAR_`) and the list in `sources.toml`
 - `src/radar/models.py`: data models
@@ -44,8 +46,10 @@ Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`
 - `src/radar/evaluate.py`: compares Claude's topics with the labels
 - `src/radar/budget.py`: spending limit
 - `src/radar/logsafe.py`: hides secrets in logs
-- `tests/`: tests, `evals/`: hand-labelled sample (not in git), `docs/`: documentation
+- `tests/`: tests, `evals/`: hand-labelled sample (not in git), `docs/`: sample report and its pictures
 - `sources.toml`: RSS sources and allowed domains
+- `Dockerfile`, `compose.yaml`, `.github/`: Docker and the checks on GitHub
+- `README.md`, `SECURITY.md`: update them when a command, a protection or a test name changes
 
 ## Hard rules
 

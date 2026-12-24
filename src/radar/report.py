@@ -139,8 +139,8 @@ def build_report(
     )
     return environment.from_string(read_template("report.html")).render(
         policy=make_policy(style, script),
-        style=Markup(style),  # noqa: S704
-        script=Markup(script),  # noqa: S704
+        style=Markup(style),  # noqa: S704  # nosec B704
+        script=Markup(script),  # noqa: S704  # nosec B704
         date=format_date(now),
         created=f"{now.astimezone(GEORGIAN_TIME):%H:%M}",
         hours=int(WINDOW.total_seconds() // 3600),

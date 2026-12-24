@@ -10,7 +10,9 @@ import socket
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from xml.etree.ElementTree import ParseError, tostring
+
+# Only the error and the writer. The reading is done by defusedxml.
+from xml.etree.ElementTree import ParseError, tostring  # nosec B405
 
 import defusedxml.ElementTree
 import feedparser

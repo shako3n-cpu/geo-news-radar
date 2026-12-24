@@ -1,0 +1,20 @@
+# Runs the program in Docker with as few rights as possible:
+#   docker compose run --rm radar collect --dry-run
+services:
+  radar:
+    build: .
+    image: geo-news-radar
+    # The keys are given only when the program starts. They are not part of the image.
+    env_file:
+      - path: .env
+        required: false
+    # These two win over .env, because "data" is the only folder where it may write.
+    environment:
+      RADAR_DATABASE_FILE: data/radar.db
+      RADAR_REPORT_FILE: data/report.html
+    volumes:
+      - ./data:/app/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

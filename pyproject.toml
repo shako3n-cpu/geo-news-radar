@@ -3,6 +3,7 @@ name = "geo-news-radar"
 version = "0.1.0"
 description = "Collects Georgian news from RSS feeds, summarises it with Claude and sends a digest to Telegram."
 requires-python = ">=3.12"
+license = "MIT"
 dependencies = [
     "anthropic>=2.25.0",
     "defusedxml>=0.7.1",
@@ -35,8 +36,8 @@ line-length = 100
 select = ["E", "F", "W", "I", "B", "S", "UP"]
 
 [tool.ruff.lint.per-file-ignores]
-# pytest uses plain "assert", and tests contain fake keys
-"tests/*" = ["S101", "S105", "S106"]
+# pytest uses plain "assert", tests contain fake keys, and check_image.py starts Docker
+"tests/*" = ["S101", "S105", "S106", "S603", "S607"]
 
 [tool.mypy]
 strict = true
@@ -48,7 +49,9 @@ ignore_missing_imports = true
 
 [dependency-groups]
 dev = [
+    "bandit>=1.9.4",
     "mypy>=2.5.0",
+    "pip-audit>=2.10.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
