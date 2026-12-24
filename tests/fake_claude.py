@@ -18,6 +18,7 @@ def make_entry(item_id: int, **changes: Any) -> dict[str, Any]:
         "item_id": item_id,
         "summary_ka": "მთავრობამ ახალი პროგრამა წარადგინა.",
         "topic": "პოლიტიკა",
+        "is_ad": False,
         "organizations": ["მთავრობა"],
         "places": ["თბილისი"],
         "confidence": 0.9,

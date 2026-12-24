@@ -11,10 +11,11 @@ import json
 import logging
 import sqlite3
 from datetime import UTC, datetime
+from typing import Any
 
 import anthropic
 from anthropic.types import MessageParam, OutputConfigParam
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from radar import budget, db
 from radar.models import Analysis, Answer, NewsItem
@@ -35,20 +36,35 @@ Describe what the item says, and give it a low confidence.
 
 Return exactly one analysis for each item, with the same item_id:
 - summary_ka: one or two neutral sentences in Georgian, 250 characters at most, in your own \
-words. Use only facts from the title and the description. If the description is empty, \
-use the title alone and do not guess the details. No opinions and no links.
+words. Use only facts from the title and the description. No opinions and no links. \
+State the fact directly, as a news report does. Never mention the title, the description or \
+the article itself: no "სათაურის მიხედვით", "აღწერაში ნახსენებია", "მასალა ეხება" or \
+similar. If the description is empty, write one short sentence that says only what the \
+title says, and add nothing.
 - topic: the one that fits best. Use "მსოფლიო" for events outside Georgia, unless they are \
 clearly about sport, culture, technology or the economy. Use "სხვა" only if nothing else fits.
+- is_ad: true only if the item is clearly advertising: a company or its partner promotes its \
+own products, offers, events or awards. The mark "(რ)" at the end of a title means \
+advertising. Independent news about a company or a product is not advertising. If you are \
+not sure, answer false.
 - organizations: up to 5 organisations named in the item, in Georgian. Never list people.
 - places: up to 5 countries, cities or other places named in the item, in Georgian.
 - confidence: from 0 to 1, how sure you are that the summary and the topic are right."""
 
-# The JSON schema of the answer. Claude has to follow it, but limits such as the text
-# length are not enforced by the API, so read_answer() checks everything again.
-OUTPUT_CONFIG: OutputConfigParam = {
-    "effort": "low",  # a simple task: less thinking costs less
-    "format": {"type": "json_schema", "schema": anthropic.transform_schema(Answer)},
-}
+
+def make_output_config(answer_model: type[BaseModel]) -> OutputConfigParam:
+    """Describe the answer that we want, as a JSON schema.
+
+    Claude has to follow it, but limits such as the text length are not enforced by the
+    API, so every answer is checked again after the call.
+    """
+    return {
+        "effort": "low",  # a simple task: less thinking costs less
+        "format": {"type": "json_schema", "schema": anthropic.transform_schema(answer_model)},
+    }
+
+
+OUTPUT_CONFIG = make_output_config(Answer)
 
 
 def new_client(api_key: str) -> anthropic.Anthropic:
@@ -63,6 +79,13 @@ def new_client(api_key: str) -> anthropic.Anthropic:
     )
 
 
+def wrap_data(data: Any) -> str:
+    """Turn data from strangers into JSON inside our <news> tag."""
+    text = json.dumps(data, ensure_ascii=False)
+    # "\u003c" means "<" in JSON. So a title with "</news>" cannot close our tag.
+    return "<news>" + text.replace("<", "\\u003c") + "</news>"
+
+
 def build_message(items: dict[int, NewsItem]) -> str:
     """Put the items into one message as JSON data."""
     data = [
@@ -74,32 +97,32 @@ def build_message(items: dict[int, NewsItem]) -> str:
         }
         for item_id, item in items.items()
     ]
-    text = json.dumps(data, ensure_ascii=False)
-    # "\u003c" means "<" in JSON. So a title with "</news>" cannot close our tag.
-    return "<news>" + text.replace("<", "\\u003c") + "</news>"
+    return wrap_data(data)
 
 
 def ask_claude(
     client: anthropic.Anthropic,
     connection: sqlite3.Connection,
-    items: dict[int, NewsItem],
+    system: str,
+    message: str,
+    output_config: OutputConfigParam,
     model: str,
     daily_budget: float,
 ) -> str:
     """Make one paid call and return the text of the answer, or "" if it is not usable."""
-    messages: list[MessageParam] = [{"role": "user", "content": build_message(items)}]
+    messages: list[MessageParam] = [{"role": "user", "content": message}]
     # Counting tokens is free.
     count = client.messages.count_tokens(
-        model=model, system=SYSTEM_PROMPT, messages=messages, output_config=OUTPUT_CONFIG
+        model=model, system=system, messages=messages, output_config=output_config
     )
     max_cost = budget.get_cost(model, count.input_tokens, MAX_OUTPUT_TOKENS)
     call_id = budget.reserve(connection, model, max_cost, daily_budget, datetime.now(UTC))
     try:
         response = client.messages.create(
             model=model,
-            system=SYSTEM_PROMPT,
+            system=system,
             messages=messages,
-            output_config=OUTPUT_CONFIG,
+            output_config=output_config,
             max_tokens=MAX_OUTPUT_TOKENS,
         )
     except anthropic.APIStatusError:
@@ -157,7 +180,15 @@ def analyze_batch(
     daily_budget: float,
 ) -> tuple[int, int]:
     """Analyse a few items in one call. Return how many are done and how many failed."""
-    good = read_answer(ask_claude(client, connection, items, model, daily_budget), items)
+
+    def ask(some_items: dict[int, NewsItem]) -> dict[int, Analysis]:
+        message = build_message(some_items)
+        text = ask_claude(
+            client, connection, SYSTEM_PROMPT, message, OUTPUT_CONFIG, model, daily_budget
+        )
+        return read_answer(text, some_items)
+
+    good = ask(items)
     for analysis in good.values():
         db.save_analysis(connection, analysis, datetime.now(UTC))
 
@@ -167,8 +198,7 @@ def analyze_batch(
         if item_id in good:
             continue
         # The second and last try is for this item alone, so a bad item cannot harm others.
-        alone = {item_id: item}
-        second = read_answer(ask_claude(client, connection, alone, model, daily_budget), alone)
+        second = ask({item_id: item})
         if item_id in second:
             db.save_analysis(connection, second[item_id], datetime.now(UTC))
             done += 1

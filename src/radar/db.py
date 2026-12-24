@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from radar.models import Analysis, NewsItem
+from radar.models import Analysis, AnalyzedItem, NewsItem
 
 KEEP_DAYS = 30
 # One request in 15 minutes is at most 4 requests per hour.
@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS analyses (
     organizations TEXT,
     places TEXT,
     confidence REAL,
-    analyzed_at TEXT NOT NULL
+    analyzed_at TEXT NOT NULL,
+    is_ad INTEGER
 );
 CREATE TABLE IF NOT EXISTS api_calls (
     id INTEGER PRIMARY KEY,
@@ -46,6 +47,19 @@ CREATE TABLE IF NOT EXISTS api_calls (
     input_tokens INTEGER NOT NULL DEFAULT 0,
     output_tokens INTEGER NOT NULL DEFAULT 0,
     cost_usd REAL NOT NULL
+);
+-- Claude's answers about possible duplicates. The first item is the older one.
+CREATE TABLE IF NOT EXISTS pairs (
+    first_id INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+    second_id INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+    same_story INTEGER NOT NULL,
+    decided_at TEXT NOT NULL,
+    PRIMARY KEY (first_id, second_id)
+);
+-- Items that were in a digest, also those that were merged into another item.
+CREATE TABLE IF NOT EXISTS sent_items (
+    item_id INTEGER PRIMARY KEY REFERENCES items (id) ON DELETE CASCADE,
+    sent_at TEXT NOT NULL
 );
 """
 
@@ -68,6 +82,11 @@ def open_database(path: Path, read_only: bool = False) -> sqlite3.Connection:
         path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(path)
     connection.executescript(TABLES)
+    # A database from before the "is_ad" column gets it here. The old analyses have no value
+    # in it, and get_new_items() returns them to be analysed again.
+    columns = [row[1] for row in connection.execute("PRAGMA table_info(analyses)")]
+    if "is_ad" not in columns:
+        connection.execute("ALTER TABLE analyses ADD COLUMN is_ad INTEGER")
     # SQLite follows ON DELETE CASCADE only if we ask: a deleted item takes its analysis along.
     connection.execute("PRAGMA foreign_keys = ON")
     if read_only:
@@ -154,7 +173,8 @@ def get_new_items(connection: sqlite3.Connection, limit: int) -> dict[int, NewsI
     """Return items that are not analysed yet, newest first. The keys are the item IDs."""
     rows = connection.execute(
         "SELECT id, source, title, link, published_at, description FROM items "
-        "WHERE id NOT IN (SELECT item_id FROM analyses) "
+        "WHERE id NOT IN "
+        "(SELECT item_id FROM analyses WHERE status = 'failed' OR is_ad IS NOT NULL) "
         "ORDER BY published_at DESC, id DESC LIMIT ?",
         (limit,),
     )
@@ -172,9 +192,10 @@ def get_new_items(connection: sqlite3.Connection, limit: int) -> dict[int, NewsI
 
 def save_analysis(connection: sqlite3.Connection, analysis: Analysis, now: datetime) -> None:
     with connection:
+        # REPLACE, because an item from an older version can be analysed again.
         connection.execute(
-            "INSERT INTO analyses (item_id, status, summary_ka, topic, organizations, places, "
-            "confidence, analyzed_at) VALUES (?, 'done', ?, ?, ?, ?, ?, ?)",
+            "REPLACE INTO analyses (item_id, status, summary_ka, topic, organizations, places, "
+            "confidence, is_ad, analyzed_at) VALUES (?, 'done', ?, ?, ?, ?, ?, ?, ?)",
             (
                 analysis.item_id,
                 analysis.summary_ka,
@@ -183,6 +204,7 @@ def save_analysis(connection: sqlite3.Connection, analysis: Analysis, now: datet
                 json.dumps(analysis.organizations, ensure_ascii=False),
                 json.dumps(analysis.places, ensure_ascii=False),
                 analysis.confidence,
+                analysis.is_ad,
                 to_text(now),
             ),
         )
@@ -192,9 +214,70 @@ def save_failure(connection: sqlite3.Connection, item_id: int, now: datetime) ->
     """Mark an item as failed. The wrong answer itself is not stored."""
     with connection:
         connection.execute(
-            "INSERT INTO analyses (item_id, status, analyzed_at) VALUES (?, 'failed', ?)",
+            "REPLACE INTO analyses (item_id, status, analyzed_at) VALUES (?, 'failed', ?)",
             (item_id, to_text(now)),
         )
+
+
+def get_analyzed_items(connection: sqlite3.Connection, since: datetime) -> dict[int, AnalyzedItem]:
+    """Return the analysed items published after a moment, oldest first."""
+    rows = connection.execute(
+        "SELECT id, source, title, link, published_at, description, summary_ka, topic, is_ad, "
+        "confidence FROM items JOIN analyses ON item_id = id "
+        "WHERE status = 'done' AND is_ad IS NOT NULL AND published_at >= ? "
+        "ORDER BY published_at, id",
+        (to_text(since),),
+    )
+    return {
+        row[0]: AnalyzedItem(
+            source=row[1],
+            title=row[2],
+            link=row[3],
+            published_at=datetime.fromisoformat(row[4]),
+            description=row[5],
+            summary_ka=row[6],
+            topic=row[7],
+            is_ad=row[8],
+            confidence=row[9],
+        )
+        for row in rows
+    }
+
+
+def save_pair_answers(
+    connection: sqlite3.Connection, answers: dict[tuple[int, int], bool], now: datetime
+) -> None:
+    with connection:
+        connection.executemany(
+            "INSERT INTO pairs (first_id, second_id, same_story, decided_at) VALUES (?, ?, ?, ?)",
+            [(first, second, same, to_text(now)) for (first, second), same in answers.items()],
+        )
+
+
+def get_pair_answers(connection: sqlite3.Connection) -> dict[tuple[int, int], bool]:
+    rows = connection.execute("SELECT first_id, second_id, same_story FROM pairs")
+    return {(row[0], row[1]): bool(row[2]) for row in rows}
+
+
+def save_sent(connection: sqlite3.Connection, item_ids: list[int], now: datetime) -> None:
+    """Mark items as sent. An item that is already marked raises an IntegrityError."""
+    with connection:
+        connection.executemany(
+            "INSERT INTO sent_items (item_id, sent_at) VALUES (?, ?)",
+            [(item_id, to_text(now)) for item_id in item_ids],
+        )
+
+
+def delete_sent(connection: sqlite3.Connection, item_ids: list[int]) -> None:
+    """Take the marks away, because Telegram did not accept the message."""
+    with connection:
+        connection.executemany(
+            "DELETE FROM sent_items WHERE item_id = ?", [(item_id,) for item_id in item_ids]
+        )
+
+
+def get_sent_ids(connection: sqlite3.Connection) -> set[int]:
+    return {row[0] for row in connection.execute("SELECT item_id FROM sent_items")}
 
 
 def save_call(connection: sqlite3.Connection, model: str, cost: float, now: datetime) -> int:

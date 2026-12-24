@@ -11,7 +11,7 @@ from fake_claude import FakeClaude, make_answer, make_entry, make_item
 from typer.testing import CliRunner
 
 from radar import cli, db
-from radar.analyze import analyze_batch, new_client, read_answer
+from radar.analyze import SYSTEM_PROMPT, analyze_batch, new_client, read_answer
 
 FILE = Path("data/radar.db")
 MODEL = "claude-sonnet-5-6"
@@ -44,11 +44,11 @@ def test_items_of_a_batch_are_sent_together_and_saved() -> None:
     assert len(fake.requests) == 1
     assert [item["item_id"] for item in fake.sent_items()] == [3, 2, 1]
     row = connection.execute(
-        "SELECT status, summary_ka, topic, organizations, places, confidence "
+        "SELECT status, summary_ka, topic, organizations, places, confidence, is_ad "
         "FROM analyses WHERE item_id = 1"
     ).fetchone()
     summary = "მთავრობამ ახალი პროგრამა წარადგინა."
-    assert row == ("done", summary, "პოლიტიკა", '["მთავრობა"]', '["თბილისი"]', 0.9)
+    assert row == ("done", summary, "პოლიტიკა", '["მთავრობა"]', '["თბილისი"]', 0.9, 0)
 
 
 def test_request_has_a_schema_and_no_tools() -> None:
@@ -74,6 +74,9 @@ def test_request_has_a_schema_and_no_tools() -> None:
         {"places": ["ა" * 101]},
         {"confidence": 1.5},
         {"confidence": None},
+        {"is_ad": None},
+        {"is_ad": "yes"},
+        {"is_ad": 1},
         {"extra": "field"},
     ],
 )
@@ -81,6 +84,47 @@ def test_wrong_values_are_not_accepted(changes: dict[str, Any]) -> None:
     items = {1: make_item(1), 2: make_item(2)}
     answer = make_answer(make_entry(1, **changes), make_entry(2))
     assert list(read_answer(answer, items)) == [2]  # the other item is not harmed
+
+
+def test_missing_is_ad_is_not_accepted() -> None:
+    entry = make_entry(1)
+    del entry["is_ad"]
+    assert read_answer(make_answer(entry), {1: make_item(1)}) == {}
+
+
+# The old prompt gave summaries like the first four. The news in them is invented.
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "სათაურის მიხედვით, მსახიობი კინოდან თეატრში გადადის.",
+        "ველოსიპედის რეკლამაში ძაღლი ჩანს. აღწერაში ასევე ნახსენებია მაღაზიის გახსნა.",
+        "მასალა ეხება ბავშვების საყვარელ წიგნებს.",
+        "მასალა განიხილავს, რატომ გახდა ველოსიპედი პოპულარული.",
+        "სტატიის თანახმად, ფასები გაიზარდა.",
+    ],
+)
+def test_summary_about_the_text_is_not_accepted(summary: str) -> None:
+    answer = make_answer(make_entry(1, summary_ka=summary))
+    assert read_answer(answer, {1: make_item(1)}) == {}
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "სათაური მეოთხედ მოიგო „დინამომ“.",
+        "ახალი კანონის ტექსტის მიხედვით, გადასახადი შემცირდება.",
+        "მთავრობის განცხადების თანახმად, ფასები გაიზარდა.",
+    ],
+)
+def test_news_with_similar_words_is_accepted(summary: str) -> None:
+    answer = make_answer(make_entry(1, summary_ka=summary))
+    assert list(read_answer(answer, {1: make_item(1)})) == [1]
+
+
+def test_prompt_explains_ads_and_direct_summaries() -> None:
+    assert "not sure, answer false" in SYSTEM_PROMPT
+    assert 'no "სათაურის მიხედვით"' in SYSTEM_PROMPT
+    assert "If the description is empty, write one short sentence" in SYSTEM_PROMPT
 
 
 @pytest.mark.parametrize("text", ["", "not json", "[]", "null", "{}", '{"analyses": 5}'])
@@ -115,6 +159,25 @@ def test_answer_that_stopped_early_is_not_used(reason: str) -> None:
     assert run_batch(fake, connection) == (0, 1)
     # Both calls are paid, so both are counted.
     assert db.get_spent_today(connection, datetime.now(UTC)) == pytest.approx(0.014)
+
+
+def test_item_from_an_older_version_is_analysed_once_more() -> None:
+    connection = database_with_items(2)
+    run_batch(FakeClaude(make_answer(make_entry(1), make_entry(2))), connection)
+    db.save_failure(connection, 2, datetime.now(UTC))
+    # This is how the table looked before the "is_ad" column.
+    connection.execute("ALTER TABLE analyses DROP COLUMN is_ad")
+    connection.close()
+
+    connection = db.open_database(FILE)
+    long_ago = datetime(2020, 1, 1, tzinfo=UTC)
+    assert db.get_analyzed_items(connection, long_ago) == {}  # it waits for the new analysis
+    assert list(db.get_new_items(connection, 10)) == [1]  # the failed item is not tried again
+    fake = FakeClaude(make_answer(make_entry(1, summary_ka="ახალი ტექსტი.", is_ad=True)))
+    assert run_batch(fake, connection) == (1, 0)
+    item = db.get_analyzed_items(connection, long_ago)[1]
+    assert (item.summary_ka, item.is_ad) == ("ახალი ტექსტი.", True)
+    assert db.get_new_items(connection, 10) == {}
 
 
 # Money
