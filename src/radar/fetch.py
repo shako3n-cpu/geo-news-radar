@@ -7,37 +7,44 @@ address inside the local network. So every address is checked before it is opene
 import io
 import ipaddress
 import socket
+import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-# Only the error and the writer. The reading is done by defusedxml.
-from xml.etree.ElementTree import ParseError, tostring  # nosec B405
+# The reading is done by defusedxml. These three cannot read XML.
+from xml.etree.ElementTree import Element, ParseError, tostring  # nosec B405
 
 import defusedxml.ElementTree
 import feedparser
 import httpx
 
-from radar.clean import clean_text
+from radar.clean import MAX_INPUT, clean_text
 from radar.models import MAX_DESCRIPTION, MAX_LINK, MAX_TITLE, NewsItem, Source
 
-USER_AGENT = "GeoNewsRadar/0.1 (RSS reader)"
+USER_AGENT = "GeoNewsRadar/0.1 (RSS reader; +https://github.com/shako3n-cpu/geo-news-radar)"
 TIMEOUT_SECONDS = 10  # the longest wait for the next piece of an answer
-TOTAL_SECONDS = 30  # the longest time for a whole feed
+TOTAL_SECONDS = 30  # the longest time for a whole download, redirects included
 MAX_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 3
 MAX_ITEMS = 100
 
 REDIRECT_CODES = {301, 302, 303, 307, 308}
 
-# Special IPv6 addresses that lead to an IPv4 address hidden inside them.
-NAT64_NETWORK = ipaddress.ip_network("64:ff9b::/96")
+# All normal IPv6 addresses of the internet. Others can be local, or lead to an IPv4 address
+# that is hidden inside them.
+PUBLIC_IPV6 = ipaddress.ip_network("2000::/3")
 
 # Tags with the full article. We remove them, because we never store full articles.
 FULL_TEXT_TAGS = {
     "{http://purl.org/rss/1.0/modules/content/}encoded",
     "{http://www.w3.org/2005/Atom}content",
 }
+
+# One news item in RSS 2.0, RSS 1.0 and Atom.
+ITEM_TAGS = {"item", "{http://purl.org/rss/1.0/}item", "{http://www.w3.org/2005/Atom}entry"}
 
 
 class FetchError(Exception):
@@ -79,7 +86,9 @@ def look_up(host: str) -> list[str]:
 def is_public(address: str) -> bool:
     """Say if an IP address is on the public internet, not in a local network."""
     ip = ipaddress.ip_address(address)
-    return ip.is_global and not ip.is_multicast and ip not in NAT64_NETWORK
+    if ip.version == 6 and ip not in PUBLIC_IPV6:
+        return False
+    return ip.is_global and not ip.is_multicast
 
 
 def find_safe_address(url: str, domains: list[str]) -> str:
@@ -99,9 +108,16 @@ def new_client() -> httpx.Client:
 
 
 def download(
-    source: Source, etag: str = "", last_modified: str = "", max_bytes: int = MAX_BYTES
+    source: Source,
+    etag: str = "",
+    last_modified: str = "",
+    max_bytes: int = MAX_BYTES,
+    may_redirect: Callable[[], bool] = lambda: True,
 ) -> Download:
-    """Download a feed or an icon. Every redirect passes the same checks as the first address."""
+    """Download a feed or an icon. Every redirect passes the same checks as the first address.
+
+    may_redirect() counts one more request, or says no at the hourly limit of the source.
+    """
     # "identity" means: no compression, so a small answer cannot grow into a huge one.
     headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
     if etag:
@@ -111,42 +127,77 @@ def download(
 
     url = source.url
     deadline = time.monotonic() + TOTAL_SECONDS
-    try:
-        for _ in range(MAX_REDIRECTS + 1):
-            address = find_safe_address(url, source.domains)
-            parsed = httpx.URL(url)
-            # Connect to the IP address that we checked. With the host name, DNS would be
-            # asked again and could give another address. "Host" and "sni_hostname" tell
-            # the server which site we want, and the certificate is checked for that name.
-            # Each request has its own client, so sites on one IP never share a connection.
-            with (
-                new_client() as client,
-                client.stream(
-                    "GET",
-                    parsed.copy_with(host=address),
-                    headers={**headers, "Host": parsed.host},
-                    extensions={"sni_hostname": parsed.host},
-                ) as response,
-            ):
-                if response.status_code in REDIRECT_CODES:
-                    url = str(parsed.join(response.headers.get("Location", "")))
-                    continue
-                if response.status_code == 304:  # "Not Modified"
-                    return Download(None, etag, last_modified)
-                if response.status_code != 200:
-                    raise FetchError(f"the site answered with status {response.status_code}")
-                return Download(
-                    read_body(response, deadline, max_bytes),
-                    safe_header(response, "ETag"),
-                    safe_header(response, "Last-Modified"),
-                )
-    except (httpx.HTTPError, httpx.InvalidURL) as error:
-        raise FetchError(f"download failed: {type(error).__name__}: {error}") from error
+    for number in range(MAX_REDIRECTS + 1):
+        if number > 0 and not may_redirect():
+            raise FetchError("a redirect would pass the hourly limit of this source")
+        answer = request_in_time(url, source.domains, headers, max_bytes, deadline)
+        if isinstance(answer, Download):
+            if answer.body is None:  # nothing changed, so the old values stay
+                return Download(None, etag, last_modified)
+            return answer
+        url = answer
     raise FetchError(f"more than {MAX_REDIRECTS} redirects")
 
 
-def read_body(response: httpx.Response, deadline: float, max_bytes: int) -> bytes:
-    """Read the answer piece by piece, and stop at the size or time limit."""
+def request_in_time(
+    url: str, domains: list[str], headers: dict[str, str], max_bytes: int, deadline: float
+) -> Download | str:
+    """Call request_once(), but stop waiting for it at the deadline.
+
+    A server can send one letter every few seconds, and then no single wait is too long. So the
+    request runs in its own thread. "daemon" means that it cannot keep the program open.
+    """
+    result: Future[Download | str] = Future()
+
+    def work() -> None:
+        try:
+            result.set_result(request_once(url, domains, headers, max_bytes))
+        except Exception as error:
+            result.set_exception(error)
+
+    threading.Thread(target=work, daemon=True).start()
+    try:
+        return result.result(timeout=max(deadline - time.monotonic(), 0))
+    except TimeoutError:
+        raise FetchError(f"the download took longer than {TOTAL_SECONDS} seconds") from None
+    except (httpx.HTTPError, httpx.InvalidURL) as error:
+        raise FetchError(f"download failed: {type(error).__name__}: {error}") from error
+
+
+def request_once(
+    url: str, domains: list[str], headers: dict[str, str], max_bytes: int
+) -> Download | str:
+    """Make one request. Return the answer, or the next address if it is a redirect."""
+    address = find_safe_address(url, domains)
+    parsed = httpx.URL(url)
+    # Connect to the IP address that we checked. With the host name, DNS would be
+    # asked again and could give another address. "Host" and "sni_hostname" tell
+    # the server which site we want, and the certificate is checked for that name.
+    # Each request has its own client, so sites on one IP never share a connection.
+    with (
+        new_client() as client,
+        client.stream(
+            "GET",
+            parsed.copy_with(host=address),
+            headers={**headers, "Host": parsed.host},
+            extensions={"sni_hostname": parsed.host},
+        ) as response,
+    ):
+        if response.status_code in REDIRECT_CODES:
+            return str(parsed.join(response.headers.get("Location", "")))
+        if response.status_code == 304:  # "Not Modified"
+            return Download(None)
+        if response.status_code != 200:
+            raise FetchError(f"the site answered with status {response.status_code}")
+        return Download(
+            read_body(response, max_bytes),
+            safe_header(response, "ETag"),
+            safe_header(response, "Last-Modified"),
+        )
+
+
+def read_body(response: httpx.Response, max_bytes: int) -> bytes:
+    """Read the answer piece by piece, and stop at the size limit."""
     if response.headers.get("Content-Encoding", "identity") != "identity":
         raise FetchError("the answer is compressed, but we asked for no compression")
     body = b""
@@ -154,8 +205,6 @@ def read_body(response: httpx.Response, deadline: float, max_bytes: int) -> byte
         body += chunk
         if len(body) > max_bytes:
             raise FetchError(f"the answer is larger than {max_bytes} bytes")
-        if time.monotonic() > deadline:
-            raise FetchError(f"the download took longer than {TOTAL_SECONDS} seconds")
     return body
 
 
@@ -174,13 +223,13 @@ def parse_feed(body: bytes, source: Source, now: datetime) -> tuple[list[NewsIte
         # defusedxml errors are ValueErrors. LookupError means an unknown text encoding.
         raise FetchError(f"bad XML: {type(error).__name__}") from error
 
-    for parent in list(root.iter()):
-        for child in list(parent):
-            if child.tag in FULL_TEXT_TAGS:
-                parent.remove(child)
-
+    make_small(root)
+    try:
+        small_body = tostring(root, encoding="utf-8")
+    except RecursionError:
+        raise FetchError("bad XML: too many tags inside each other") from None
     # BytesIO, because feedparser would treat plain text as a file name or a URL.
-    feed = feedparser.parse(io.BytesIO(tostring(root, encoding="utf-8")))
+    feed = feedparser.parse(io.BytesIO(small_body))
 
     items = []
     skipped = 0
@@ -200,6 +249,28 @@ def parse_feed(body: bytes, source: Source, now: datetime) -> tuple[list[NewsIte
             )
         )
     return items, skipped
+
+
+def make_small(root: Element) -> None:
+    """Remove full articles, extra items and very long texts.
+
+    Some strange texts take feedparser minutes, so it must never see a long one.
+    """
+    items = 0
+    for parent in root.iter():
+        children = []
+        for child in parent:
+            if child.tag in ITEM_TAGS:
+                items += 1
+                if items > MAX_ITEMS:
+                    continue
+            if child.tag not in FULL_TEXT_TAGS:
+                children.append(child)
+        parent[:] = children
+        parent.text = (parent.text or "")[:MAX_INPUT]
+        parent.tail = (parent.tail or "")[:MAX_INPUT]
+        for name, value in parent.attrib.items():
+            parent.attrib[name] = value[:MAX_INPUT]
 
 
 def read_date(parsed: time.struct_time | None, now: datetime) -> datetime:

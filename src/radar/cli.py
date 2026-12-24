@@ -22,7 +22,7 @@ from radar.budget import BudgetError, get_cost
 from radar.config import ConfigError, Settings, load_settings, load_sources, require_secret
 from radar.fetch import FetchError, download, parse_feed
 from radar.label import Sample, load_sample, make_sample, save_json
-from radar.logsafe import setup_logging
+from radar.logsafe import hide_secrets, setup_logging
 from radar.models import AnalyzedItem, Source, Topic
 from radar.report import Numbers, build_report
 
@@ -101,7 +101,12 @@ def collect_source(connection: sqlite3.Connection, source: Source, now: datetime
     # The time is saved before the request, so failed requests count for the limit too.
     db.save_request_time(connection, source.url, now)
     etag, last_modified = db.get_feed_headers(connection, source.url)
-    result = download(source, etag, last_modified)
+    result = download(
+        source,
+        etag,
+        last_modified,
+        may_redirect=lambda: db.take_request(connection, source.url, now),
+    )
     if result.body is None:
         return "no changes since the last request"
 
@@ -489,7 +494,8 @@ def main() -> None:
     try:
         app()
     except ConfigError as error:
-        typer.echo(f"Error: {error}", err=True)
+        # A key in the wrong line of .env could be part of the message.
+        typer.echo(f"Error: {hide_secrets(str(error), [])}", err=True)
         sys.exit(1)
     except Exception:
         logging.exception("Unexpected error")

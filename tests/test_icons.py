@@ -38,7 +38,12 @@ def make_ico(image: bytes, offset: int = 22, size: int | None = None, count: int
     return struct.pack("<HHH", 0, 1, count) + entry + image
 
 
-BITMAP = b"\x28\x00\x00\x00" + b"\x00" * 60
+def make_bitmap(width: int = 16, height: int = 16) -> bytes:
+    """The header of a bitmap in an ICO. It holds the height twice, for the picture and its mask."""
+    return struct.pack("<Iii", 40, width, 2 * height) + b"\x00" * 60
+
+
+BITMAP = make_bitmap()
 
 
 @pytest.fixture
@@ -96,6 +101,11 @@ def test_png_jpeg_and_ico_are_accepted() -> None:
         make_png(width=0),
         make_png(width=50_000, height=50_000),  # a small file that needs a lot of memory
         make_ico(SVG),  # the right start, but something else inside
+        make_ico(make_bitmap(width=60_000)),
+        make_ico(make_bitmap(height=60_000)),
+        make_ico(make_bitmap(width=0)),
+        make_ico(make_bitmap(width=-16)),
+        make_ico(BITMAP[:20]),
         make_ico(BITMAP, offset=9999),
         make_ico(BITMAP, offset=0),
         make_ico(BITMAP, size=9999),
@@ -207,3 +217,15 @@ def test_feeds_and_icons_share_the_hourly_limit(connection: sqlite3.Connection) 
     assert not db.may_request(connection, SOURCE.url, NOW + timedelta(minutes=74))
     assert db.may_request(connection, SOURCE.url, NOW + timedelta(minutes=75))
     assert db.may_request(connection, "https://other.example/feed", NOW)
+
+
+def test_redirect_of_an_icon_counts_for_the_hourly_limit(
+    connection: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests = fake_site(
+        monkeypatch, lambda request: httpx.Response(302, headers={"Location": "/again"})
+    )
+    for _ in range(2):
+        db.save_request_time(connection, SOURCE.url, NOW)
+    assert not update_icon(connection, SOURCE, NOW)
+    assert len(requests) == 2  # the icon and one redirect, together 4 in this hour

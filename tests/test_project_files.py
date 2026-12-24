@@ -34,6 +34,9 @@ def test_images_and_actions_have_an_exact_version() -> None:
     images = re.findall(r"^FROM (\S+)", read("Dockerfile"), re.MULTILINE)
     assert len(images) == 3
     assert all(re.search(r"@sha256:[0-9a-f]{64}$", image) for image in images)
+    # The tool that builds the package has the version of uv itself.
+    tool = re.search(r"uv:([0-9.]+)@", images[0])
+    assert tool and f'requires = ["uv_build=={tool[1]}"]' in read("pyproject.toml")
     for file in (PROJECT_FOLDER / ".github/workflows").glob("*.yml"):
         actions = re.findall(r"uses: (\S+)", file.read_text(encoding="utf-8"))
         assert actions

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Collects Georgian news from RSS feeds, summarises it with Claude and sends a digest to Telegram."
 requires-python = ">=3.12"
 license = "MIT"
+authors = [{ name = "Shalva Mezurnishvili" }]
 dependencies = [
     "anthropic>=2.25.0",
     "defusedxml>=0.7.1",
@@ -19,11 +20,11 @@ dependencies = [
 radar = "radar.cli:main"
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["uv_build==0.14.0"]
+build-backend = "uv_build"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/radar"]
+[tool.uv.build-backend]
+module-name = "radar"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -84,11 +84,19 @@ def is_ico(body: bytes) -> bool:
         offset = int.from_bytes(body[start + 12 : start + 16], "little")
         if size == 0 or offset < list_end or offset + size > len(body):
             return False
-        # Inside there is a PNG, or a bitmap whose header is 40 bytes long.
         image = body[offset : offset + size]
-        if not is_png(image) and image[:4] != b"\x28\x00\x00\x00":
+        if not is_png(image) and not is_bitmap(image):
             return False
     return True
+
+
+def is_bitmap(image: bytes) -> bool:
+    """A bitmap in an ICO has a header of 40 bytes, with the width and twice the height."""
+    if len(image) < 40 or image[:4] != b"\x28\x00\x00\x00":
+        return False
+    width = int.from_bytes(image[4:8], "little", signed=True)
+    double_height = int.from_bytes(image[8:12], "little", signed=True)
+    return is_icon_size(width, double_height // 2)
 
 
 def needs_icon(connection: sqlite3.Connection, source: Source, now: datetime) -> bool:
@@ -105,7 +113,11 @@ def update_icon(connection: sqlite3.Connection, source: Source, now: datetime) -
     # Every site has its icon at this address, unless it says otherwise in its pages.
     address = str(httpx.URL(source.url).join("/favicon.ico"))
     try:
-        icon = download(source.model_copy(update={"url": address}), max_bytes=MAX_ICON_BYTES)
+        icon = download(
+            source.model_copy(update={"url": address}),
+            max_bytes=MAX_ICON_BYTES,
+            may_redirect=lambda: db.take_request(connection, source.url, now),
+        )
     except FetchError as error:
         logging.warning("%s: no icon, %s", source.name, error)
         return False

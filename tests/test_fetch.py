@@ -1,5 +1,6 @@
 """No test here uses the network: DNS and the web server are replaced with fakes."""
 
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -89,6 +90,9 @@ def test_other_addresses_are_not_allowed(url: str) -> None:
         "::ffff:127.0.0.1",
         "2002:7f00:1::",
         "64:ff9b::7f00:1",
+        "fec0::1",
+        "::7f00:1",
+        "::ffff:0:7f00:1",
     ],
 )
 def test_internal_ip_is_blocked(address: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -215,10 +219,26 @@ def test_smaller_limit_for_icons_works(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_slow_download_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_site(monkeypatch, lambda request: httpx.Response(200, content=b"ok"))
-    monkeypatch.setattr(fetch, "TOTAL_SECONDS", -1)
-    with pytest.raises(FetchError, match="took longer"):
+    # No single wait is long, but together they are. The headers can be this slow too, and
+    # then there is no answer to look at yet.
+    def slow_site(request: httpx.Request) -> httpx.Response:
+        for _ in range(30):
+            time.sleep(0.1)
+        return httpx.Response(200, content=b"ok")
+
+    fake_site(monkeypatch, slow_site)
+    monkeypatch.setattr(fetch, "TOTAL_SECONDS", 0.3)
+    start = time.monotonic()
+    with pytest.raises(FetchError, match="took longer than 0.3 seconds"):
         download(SOURCE)
+    assert time.monotonic() - start < 2
+
+
+def test_redirects_need_permission(monkeypatch: pytest.MonkeyPatch) -> None:
+    requests = fake_site(monkeypatch, redirect_to("/again"))
+    with pytest.raises(FetchError, match="hourly limit"):
+        download(SOURCE, may_redirect=lambda: False)
+    assert len(requests) == 1
 
 
 def test_client_has_safe_settings() -> None:
@@ -340,3 +360,25 @@ BILLION_LAUGHS = b"""<?xml version="1.0"?>
 def test_dangerous_or_broken_xml_is_refused(body: bytes) -> None:
     with pytest.raises(FetchError, match="bad XML"):
         parse_feed(body, SOURCE, NOW)
+
+
+# Each of these small feeds kept an older version of the program busy for a minute or longer.
+@pytest.mark.parametrize(
+    "items",
+    [
+        "<item><title>" + "&lt;a " * 16_000 + "</title></item>",
+        "<item><title>a</title><description>" + "&lt;!--" * 200_000 + "</description></item>",
+        "<item>" + "<a/>" * 100_000 + "<content:encoded/>" * 50_000 + "</item>",
+        '<item><title>a</title><guid isPermaLink="' + "&lt;!--" * 200_000 + '"/></item>',
+        "<item><title>a</title><link>https://news.example/1</link></item>" * 20_000,
+    ],
+)
+def test_strange_feed_does_not_stop_the_program(items: str) -> None:
+    start = time.monotonic()
+    parse_feed(make_feed(items), SOURCE, NOW)
+    assert time.monotonic() - start < 10
+
+
+def test_too_many_tags_inside_each_other_are_refused() -> None:
+    with pytest.raises(FetchError, match="too many tags"):
+        parse_feed(make_feed("<a>" * 50_000 + "</a>" * 50_000), SOURCE, NOW)

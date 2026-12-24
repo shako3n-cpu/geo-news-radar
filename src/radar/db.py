@@ -133,6 +133,15 @@ def log_request(connection: sqlite3.Connection, url: str, now: datetime) -> None
     )
 
 
+def take_request(connection: sqlite3.Connection, url: str, now: datetime) -> bool:
+    """Count one more request, such as a redirect. Return False if the hourly limit is reached."""
+    if not is_under_hourly_limit(connection, url, now):
+        return False
+    with connection:
+        log_request(connection, url, now)
+    return True
+
+
 def save_request_time(connection: sqlite3.Connection, url: str, now: datetime) -> None:
     with connection:  # saves the change at the end, or cancels it after an error
         connection.execute(

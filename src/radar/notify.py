@@ -26,7 +26,7 @@ PAUSE_SECONDS = 1  # Telegram asks for at most one message per second in a chat
 
 # Telegram makes a link from plain text such as "site.ge" or "@name". An invisible
 # character (word joiner) after the dot or the "@" stops that.
-AUTO_LINK = re.compile(r"(?<=\w)\.(?=[^\W\d_])|@")
+AUTO_LINK = re.compile(r"\.(?=[^\W\d_])|@")
 
 
 class NotSentError(Exception):

@@ -44,6 +44,13 @@ def test_config_error_is_short_and_clear(
     assert capsys.readouterr().err == "Error: KEY is missing\n"
 
 
+def test_config_error_does_not_show_a_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_main_with_error(ConfigError(f"{FAKE_CLAUDE_KEY} was not found"), monkeypatch)
+    assert capsys.readouterr().err == "Error: [HIDDEN] was not found\n"
+
+
 def test_unexpected_error_does_not_show_secrets(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

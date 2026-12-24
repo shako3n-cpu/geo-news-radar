@@ -25,8 +25,8 @@ class BudgetError(Exception):
 def get_cost(model: str, input_tokens: int, output_tokens: int) -> float:
     """Return the price of a call in US dollars."""
     if model not in PRICES:
-        known = ", ".join(PRICES)
-        raise ConfigError(f"RADAR_CLAUDE_MODEL: no price for {model!r}. Known models: {known}")
+        # The wrong name is not repeated: it could be a key in the wrong line of .env.
+        raise ConfigError(f"RADAR_CLAUDE_MODEL is unknown. Use: {', '.join(PRICES)}")
     input_price, output_price = PRICES[model]
     return (input_tokens * input_price + output_tokens * output_price) / 1_000_000
 
@@ -35,8 +35,12 @@ def reserve(
     connection: sqlite3.Connection, model: str, max_cost: float, limit: float, now: datetime
 ) -> int:
     """Save the highest possible price of the next call, or stop at the daily limit."""
+    # From here until save_call(), other programs cannot write. So two runs at the same moment
+    # cannot both use the last part of the budget.
+    connection.execute("BEGIN IMMEDIATE")
     spent = db.get_spent_today(connection, now)
     if spent + max_cost > limit:
+        connection.rollback()
         raise BudgetError(
             f"Stopped by the daily budget: ${spent:.4f} of ${limit:.2f} is spent, "
             f"and the next call could cost up to ${max_cost:.4f}"

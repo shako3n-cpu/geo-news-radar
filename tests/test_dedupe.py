@@ -27,9 +27,7 @@ NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 MODEL = "claude-sonnet-5-6"
 
 # Invented titles.
-BRIDGE = (
-    "მთისპირას სკოლის მასწავლებლები და მშობლები მერიას ახალი ხიდის სხვაგან აშენებას სთხოვენ"
-)
+BRIDGE = "მთისპირას სკოლის მასწავლებლები და მშობლები მერიას ახალი ხიდის სხვაგან აშენებას სთხოვენ"
 BRIDGE_2 = "სოფელ მთისპირას მცხოვრებლები მერიას ხიდის ადგილის შეცვლას სთხოვენ"
 STUDENTS = "წიგნის მაღაზიის საზაფხულო ფასდაკლება სტუდენტებისთვის"
 PUPILS = "წიგნის მაღაზიის საზაფხულო ფასდაკლება მოსწავლეებისთვის"
@@ -60,7 +58,9 @@ def pair_answer(*entries: tuple[int, object]) -> str:
 def test_same_title_on_two_sites_is_the_same_story() -> None:
     # A site can add "(რ)" to advertising, and the sites use different quotation marks.
     first = make('"მწვანე ფანქარი" ხვალ გამარჯვებულებს აჯილდოებს!', "One")
-    assert compare(first, make("„მწვანე ფანქარი” ხვალ გამარჯვებულებს აჯილდოებს! (რ)", "Two")) is True
+    assert (
+        compare(first, make("„მწვანე ფანქარი” ხვალ გამარჯვებულებს აჯილდოებს! (რ)", "Two")) is True
+    )
 
 
 def test_same_title_on_one_site_is_not_decided_by_the_rules() -> None:

@@ -58,6 +58,14 @@ def test_hostile_text_never_reaches_the_system_prompt() -> None:
         {"summary_ka": "დეტალები ნახეთ აქ: https://evil.example/login"},
         {"summary_ka": "დეტალები ნახეთ აქ: evil.example/login"},
         {"summary_ka": "შედით საიტზე WWW.evil.example"},
+        {"summary_ka": "შედით საიტზე evil❤.ws/login"},
+        {"summary_ka": "შედით საიტზე evil.გე/login"},
+        {"summary_ka": "შედით საიტზე evil.example?x=1"},
+        {"summary_ka": "შედით საიტზე evil.example:8080"},
+        {"summary_ka": "შედით საიტზე 1.2.3.4/login"},
+        {"summary_ka": "შედით საიტზე evil.exa\u200bmple/login"},
+        {"summary_ka": "\u202e\x1b"},
+        {"places": ["\u200b"]},
         {"organizations": ["ბანკი t.me/evil"]},
         {"places": ["https://evil.example"]},
         {"link": "https://evil.example"},
@@ -84,3 +92,17 @@ def test_invented_item_id_is_ignored() -> None:
 def test_names_with_a_dot_are_not_links() -> None:
     answer = make_answer(make_entry(1, organizations=["On.ge", "BM.GE"]))
     assert list(read_answer(answer, {1: make_item(1)})) == [1]
+
+
+def test_invisible_characters_are_removed_from_the_answer() -> None:
+    # They could clear the screen, rename the window or turn the text around.
+    summary = "\x1b]0;გატეხილი\x07\x1b[2Jახალი\u202e ამბავი.\n\nმეორე."
+    answer = make_answer(make_entry(1, summary_ka=summary, places=["თბი\u202eლისი\x9b"]))
+    analysis = read_answer(answer, {1: make_item(1)})[1]
+    assert analysis.summary_ka == "]0;გატეხილი[2Jახალი ამბავი. მეორე."
+    assert analysis.places == ["თბილისი"]
+
+
+def test_normal_sentences_with_dots_are_accepted() -> None:
+    summary = "On.ge: ფასი 19.7 ლარია, ვერსია კი 1.2.3.4. დაიწყო 10:30-ზე."
+    assert list(read_answer(make_answer(make_entry(1, summary_ka=summary)), {1: make_item(1)}))

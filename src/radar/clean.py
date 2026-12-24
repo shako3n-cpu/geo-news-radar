@@ -4,8 +4,9 @@ import re
 import unicodedata
 from html.parser import HTMLParser
 
-# Longer input is cut before parsing, so a huge text cannot slow the program down.
-MAX_INPUT = 50_000
+# Longer input is cut before parsing. Python's HTML parser needs more than a minute for 50,000
+# characters of "<a <a <a", but only a moment for 5,000.
+MAX_INPUT = 5_000
 
 # These tags start a new line on a page, so the words around them need a space.
 BLOCK_TAGS = {"p", "br", "div", "li", "tr", "td", "h1", "h2", "h3", "h4", "h5", "h6"}
@@ -44,13 +45,16 @@ def clean_text(html: str, limit: int) -> str:
     collector = TextCollector()
     collector.feed(html[:MAX_INPUT])
     collector.close()
-    text = "".join(collector.parts)
-
-    # Remove invisible characters (category "C"), for example those that reverse the text.
-    text = "".join(c for c in text if c.isspace() or unicodedata.category(c)[0] != "C")
-    text = " ".join(text.split())  # many spaces and new lines become one space
+    text = make_one_line("".join(collector.parts))
     text = WORDPRESS_ENDING.sub("", text).strip()
     return shorten(text, limit)
+
+
+def make_one_line(text: str) -> str:
+    """Remove invisible characters, and turn many spaces and new lines into one space."""
+    # Category "C" has the characters that reverse the text or control the terminal.
+    text = "".join(c for c in text if c.isspace() or unicodedata.category(c)[0] != "C")
+    return " ".join(text.split())
 
 
 def shorten(text: str, limit: int) -> str:

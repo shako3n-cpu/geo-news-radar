@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+from radar.clean import make_one_line
+
 MAX_TITLE = 300
 MAX_DESCRIPTION = 500
 MAX_LINK = 2000
@@ -23,15 +25,23 @@ Topic = Literal[
     "სხვა",
 ]
 
-# "https://...", "www.site" or "site.com/page". A name such as "On.ge" is not a link.
-LINK_PATTERN = re.compile(r"://|\bwww\.|\w\.[a-z]{2,}/", re.IGNORECASE)
-
+# "https://...", "www.site", "site.com/page" or "1.2.3.4/page". A name such as "On.ge" is not
+# a link. The letters after the dot can be from any alphabet.
+LINK_PATTERN = re.compile(
+    r"://|\bwww\.|\S\.[^\W\d_]{2,}(?:[/?#]|:\d)|\d(?:\.\d{1,3}){3}[/?#:]", re.IGNORECASE
+)
 
 # Summaries that talk about the text ("according to the title") and not about the news.
 ABOUT_THE_TEXT = re.compile(
     r"(?:^|[.!?]\s+)(?:სათაურ|აღწერ|მასალ|სტატი|ტექსტ)\w*\s+(?:ასევე\s+)?"
     r"(?:მიხედვით|თანახმად|ნახსენებ|ნათქვამ|აღნიშნ|ეხება|განიხილავ)"
 )
+
+
+def check_not_empty(text: str) -> str:
+    if not text:
+        raise ValueError("the text is empty")
+    return text
 
 
 def check_no_link(text: str) -> str:
@@ -76,7 +86,13 @@ class NewsItem(BaseModel):
 
 
 # The name of an organisation or a place.
-Name = Annotated[str, Field(min_length=1, max_length=MAX_NAME), AfterValidator(check_no_link)]
+Name = Annotated[
+    str,
+    Field(max_length=MAX_NAME),
+    AfterValidator(make_one_line),
+    AfterValidator(check_not_empty),
+    AfterValidator(check_no_link),
+]
 
 
 class Analysis(BaseModel):
@@ -88,6 +104,7 @@ class Analysis(BaseModel):
     summary_ka: Annotated[
         str,
         Field(min_length=1, max_length=MAX_SUMMARY),
+        AfterValidator(make_one_line),  # first, so that nothing can hide from the next checks
         AfterValidator(check_no_link),
         AfterValidator(check_georgian),
         AfterValidator(check_tells_the_news),

@@ -1,12 +1,14 @@
 """Tests of the whole "radar collect" command, with a fake download."""
 
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import pytest
 from typer.testing import CliRunner
 
-from radar import cli
+from radar import cli, db, fetch
 from radar.fetch import Download, FetchError
 from radar.models import Source
 
@@ -23,7 +25,7 @@ def two_sources() -> None:
     )
 
 
-def good_download(source: Source, etag: str, last_modified: str) -> Download:
+def good_download(source: Source, etag: str, last_modified: str, **options: object) -> Download:
     return Download(FEED.format(host=source.domains[0]).encode())
 
 
@@ -53,7 +55,9 @@ def test_second_run_stores_nothing_twice(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_source_is_not_requested_again_too_soon(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
 
-    def failing_download(source: Source, etag: str, last_modified: str) -> Download:
+    def failing_download(
+        source: Source, etag: str, last_modified: str, **options: object
+    ) -> Download:
         calls.append(source.name)
         raise FetchError("site is down")
 
@@ -68,7 +72,7 @@ def test_source_is_not_requested_again_too_soon(monkeypatch: pytest.MonkeyPatch)
 def test_one_broken_source_does_not_stop_the_others(
     error: Exception, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def download(source: Source, etag: str, last_modified: str) -> Download:
+    def download(source: Source, etag: str, last_modified: str, **options: object) -> Download:
         if source.name == "One":
             raise error
         return good_download(source, etag, last_modified)
@@ -80,7 +84,7 @@ def test_one_broken_source_does_not_stop_the_others(
 
 
 def test_exit_code_is_1_if_every_source_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    def download(source: Source, etag: str, last_modified: str) -> Download:
+    def download(source: Source, etag: str, last_modified: str, **options: object) -> Download:
         raise FetchError("site is down")
 
     monkeypatch.setattr(cli, "download", download)
@@ -90,7 +94,7 @@ def test_exit_code_is_1_if_every_source_fails(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_unchanged_feed_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli, "download", lambda *args: Download(None))
+    monkeypatch.setattr(cli, "download", lambda *args, **options: Download(None))
     result = CliRunner().invoke(cli.app, ["collect"])
     assert "One: no changes" in result.output
 
@@ -104,3 +108,27 @@ def test_dry_run_uses_no_network_and_writes_nothing(monkeypatch: pytest.MonkeyPa
     assert result.exit_code == 0
     assert "One: would request https://one.example/feed" in result.output
     assert not Path("data").exists()
+
+
+def test_redirects_count_for_the_hourly_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    requests = []
+
+    def always_redirect(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(302, headers={"Location": "/again"})
+
+    monkeypatch.setattr(cli, "download", fetch.download)
+    monkeypatch.setattr(fetch, "look_up", lambda host: ["93.184.215.14"])
+    monkeypatch.setattr(
+        fetch, "new_client", lambda: httpx.Client(transport=httpx.MockTransport(always_redirect))
+    )
+    source = Source(name="One", url="https://one.example/feed", domains=["one.example"])
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+    connection = db.open_database(Path("data/radar.db"))
+    db.save_request_time(connection, source.url, now)
+    db.save_request_time(connection, source.url, now)
+    # Two requests are left in this hour: the feed itself and one redirect.
+    with pytest.raises(FetchError, match="hourly limit"):
+        cli.collect_source(connection, source, now)
+    assert len(requests) == 2
+    assert not db.is_under_hourly_limit(connection, source.url, now)

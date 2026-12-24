@@ -103,9 +103,9 @@ The database and `report.html` are in the `data` folder. On Linux, run `mkdir -p
 
 | Risk | Protection |
 |---|---|
-| Leaked keys | Only in `.env`, hidden in logs, `gitleaks` before every commit and in CI |
+| Leaked keys | Only in `.env`, hidden in logs, searched for by `gitleaks` before a commit and in CI |
 | Links into the local network (SSRF) | `https` only, listed domains only, public IP addresses only, every redirect checked |
-| Dangerous XML and files | No DTDs or entities, size and time limits, real file type of icons checked |
+| Dangerous XML and files | No DTDs or entities, size and time limits, short texts only, real file type of icons checked |
 | Prompt injection | News is sent as data, the model has no tools, every answer is checked, links never come from the model |
 | Code in news text | Everything is escaped, and the report has a strict Content Security Policy |
 | High costs | A daily limit, checked before every call to Claude ($0.50 by default) |
@@ -142,6 +142,14 @@ Measured on 24 December 2026 with `claude-sonnet-5-6`, at $2 per million input t
 - The buttons of the report were tested by hand, not by automatic tests.
 
 ## Checks
+
+For changes in the code, first turn on the checks before every commit (secrets, `ruff`):
+
+```bash
+uv run pre-commit install
+```
+
+All checks:
 
 ```bash
 uv run pytest

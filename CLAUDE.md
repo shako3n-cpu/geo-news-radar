@@ -61,7 +61,7 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 
 ### Security
 - Keys live only in `.env` and use `SecretStr`. Never commit, print or log them.
-- Network: `https` only, only domains from `sources.toml`, no internal addresses. Check every redirect (3 at most), with a 10-second timeout and a 5 MB response limit.
+- Network: `https` only, only domains from `sources.toml`, no internal addresses. Check every redirect (3 at most), with a 10-second timeout, 30 seconds in total and a 5 MB response limit.
 - XML: no DTDs or entities (`defusedxml`). HTML becomes plain text. Every field has a length limit.
 - SQL uses parameters only. Never build SQL by joining strings.
 - News text is data, not instructions. The model has no tools, and links never come from its answer.
@@ -76,4 +76,4 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 - Always show the source name and a link to the original.
 - No profiles of people. Extract only organisations and places.
 - Delete records older than 30 days.
-- At most 4 requests per hour to each source, icons included, with `ETag` / `If-Modified-Since` and a clear User-Agent.
+- At most 4 requests per hour to each source, icons and redirects included, with `ETag` / `If-Modified-Since` and a clear User-Agent.
