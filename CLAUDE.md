@@ -15,13 +15,14 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 | Turn on commit checks | `uv run pre-commit install` |
 | Run | `uv run radar --help` |
 | Collect news | `uv run radar collect` (plan only: `--dry-run`) |
+| Analyse with Claude (costs money) | `uv run radar analyze` (plan only: `--dry-run`) |
 | Test | `uv run pytest` |
 | Lint | `uv run ruff check .` |
 | Format | `uv run ruff format .` |
 | Type check | `uv run mypy src tests` |
 
 ## Structure
-Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`, `models.py`, `clean.py`, `fetch.py`, `db.py`.
+Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`, `models.py`, `clean.py`, `fetch.py`, `db.py`, `budget.py`, `analyze.py`.
 
 - `src/radar/cli.py`: the `radar` commands
 - `src/radar/config.py`: settings from `.env` (every name starts with `RADAR_`) and the list in `sources.toml`

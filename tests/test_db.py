@@ -88,3 +88,27 @@ def test_read_only_mode_changes_nothing() -> None:
     connection = db.open_database(FILE, read_only=True)
     with pytest.raises(sqlite3.OperationalError, match="readonly"):
         save(connection, [make_item(1)])
+
+
+def test_read_only_mode_can_open_an_older_file() -> None:
+    connection = db.open_database(FILE)
+    save(connection, [make_item(1)])
+    connection.execute("DROP TABLE analyses")
+    connection.close()
+    before = FILE.read_bytes()
+    assert list(db.get_new_items(db.open_database(FILE, read_only=True), 10)) == [1]
+    assert FILE.read_bytes() == before
+
+
+def test_newest_items_come_first() -> None:
+    connection = db.open_database(FILE)
+    save(connection, [make_item(1, NOW - timedelta(days=1)), make_item(2), make_item(3)])
+    assert list(db.get_new_items(connection, 2)) == [3, 2]
+
+
+def test_deleted_item_takes_its_analysis_along() -> None:
+    connection = db.open_database(FILE)
+    save(connection, [make_item(1)])
+    db.save_failure(connection, 1, NOW)
+    db.delete_old_items(connection, NOW + timedelta(days=31))
+    assert connection.execute("SELECT COUNT(*) FROM analyses").fetchone() == (0,)

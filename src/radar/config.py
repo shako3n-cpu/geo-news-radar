@@ -34,7 +34,8 @@ class Settings(BaseSettings):
     telegram_chat_id: SecretStr = SecretStr("")
 
     claude_model: str = "claude-sonnet-5-6"
-    daily_budget_usd: float = Field(default=0.50, gt=0)
+    daily_budget_usd: float = Field(default=0.50, gt=0, allow_inf_nan=False)
+    max_items_per_run: int = Field(default=20, gt=0)
 
     sources_file: Path = Path("sources.toml")
     database_file: Path = Path("data/radar.db")

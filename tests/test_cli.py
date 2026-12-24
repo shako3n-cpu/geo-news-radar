@@ -1,3 +1,5 @@
+import io
+
 import pytest
 import typer
 from typer.testing import CliRunner
@@ -49,3 +51,11 @@ def test_unexpected_error_does_not_show_secrets(
     log = capsys.readouterr().err
     assert "RuntimeError" in log
     assert FAKE_CLAUDE_KEY not in log
+
+
+def test_georgian_text_can_go_to_a_windows_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    file = io.BytesIO()
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(file, encoding="cp1252"))
+    monkeypatch.setattr(cli, "app", lambda: print("ამბავი", flush=True))
+    cli.main()
+    assert file.getvalue().decode().strip() == "ამბავი"

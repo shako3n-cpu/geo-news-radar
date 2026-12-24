@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Collects Georgian news from RSS feeds, summarises it with Claude and sends a digest to Telegram."
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.25.0",
     "defusedxml>=0.7.1",
     "feedparser>=6.0.14",
     "httpx>=0.29.0",

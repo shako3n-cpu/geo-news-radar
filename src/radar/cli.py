@@ -6,12 +6,17 @@ import sys
 from contextlib import closing
 from datetime import UTC, datetime
 from importlib.metadata import version
+from io import TextIOWrapper
+from itertools import batched
 from typing import Annotated
 
+import anthropic
 import typer
 
 from radar import db
-from radar.config import ConfigError, load_settings, load_sources
+from radar.analyze import BATCH_SIZE, analyze_batch, new_client
+from radar.budget import BudgetError, get_cost
+from radar.config import ConfigError, load_settings, load_sources, require_secret
 from radar.fetch import FetchError, download, parse_feed
 from radar.logsafe import setup_logging
 from radar.models import Source
@@ -97,8 +102,61 @@ def collect_source(connection: sqlite3.Connection, source: Source, now: datetime
     return f"{added} new, {len(items) - added} already known or too old, {skipped} skipped"
 
 
+@app.command()
+def analyze(
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Show the plan. No calls to Claude, and nothing is saved."),
+    ] = False,
+) -> None:
+    """Summarise and classify new items with Claude. This costs money."""
+    settings = load_settings()
+    model = settings.claude_model
+    limit = settings.daily_budget_usd
+    get_cost(model, 0, 0)  # stops here if we do not know the price of the model
+    done = 0
+    failed = 0
+
+    with closing(db.open_database(settings.database_file, read_only=dry_run)) as connection:
+        items = db.get_new_items(connection, settings.max_items_per_run)
+        before = db.get_spent_today(connection, datetime.now(UTC))
+        if dry_run:
+            for item in items.values():
+                typer.echo(f"{item.source}: {item.title}")
+            typer.echo(f"Would send {len(items)} items to {model}, {BATCH_SIZE} in one call")
+            typer.echo(f"Spent today: ${before:.4f} of ${limit:.2f}")
+            return
+        if not items:
+            typer.echo("No new items to analyse")
+            return
+
+        client = new_client(require_secret(settings.anthropic_api_key, "RADAR_ANTHROPIC_API_KEY"))
+        api_failed = False
+        try:
+            for batch in batched(items.items(), BATCH_SIZE):
+                counts = analyze_batch(client, connection, dict(batch), model, limit)
+                done += counts[0]
+                failed += counts[1]
+        except BudgetError as error:
+            typer.echo(f"{error}. The other items wait for the next run.", err=True)
+        except anthropic.APIError as error:
+            # Through the log, because it hides secrets.
+            logging.error("Claude API: %s: %s", type(error).__name__, error)
+            api_failed = True
+
+        spent = db.get_spent_today(connection, datetime.now(UTC))
+        typer.echo(f"{done} analysed, {failed} failed, {len(items) - done - failed} not processed")
+        typer.echo(f"Cost: ${spent - before:.4f}. Spent today: ${spent:.4f} of ${limit:.2f}")
+    if api_failed:
+        raise typer.Exit(1)
+
+
 def main() -> None:
     """Start the program. Errors are shown without secrets."""
+    # On Windows, output that goes to a file cannot hold Georgian letters by default.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
     setup_logging()  # basic protection until the settings are loaded
     try:
         app()

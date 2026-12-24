@@ -1,5 +1,6 @@
 # Private working files: must never reach GitHub
 prompts/
+PROMPT_*.md
 MORNING_REPORT.md
 
 # Secrets
