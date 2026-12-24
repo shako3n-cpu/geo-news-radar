@@ -127,7 +127,8 @@ Measured on 24 December 2026 with `claude-sonnet-5-6`, at $2 per million input t
 |---|---|
 | Analysing 40 items, 8 calls | $0.1349, about $0.0034 per item |
 | Checking 17 possible duplicates, 1 call | $0.0129 |
-| All calls during the development so far | $0.3238 |
+| One whole `radar run`: 20 items analysed, 1 possible duplicate checked, 5 calls | $0.0705 |
+| All calls during the development so far | $0.3943 |
 
 ## Known limits
 
