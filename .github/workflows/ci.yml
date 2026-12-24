@@ -62,6 +62,8 @@ jobs:
         run: |
           echo "RADAR_ANTHROPIC_API_KEY=not-a-real-key" > .env
           docker compose build
+          # The program has user ID 1000, but the user of this computer has another one.
           mkdir -p data
+          sudo chown 1000:1000 data
       - name: Check the image
         run: python3 tests/check_image.py

@@ -46,7 +46,7 @@ def test_httpx_log_does_not_show_the_telegram_token(capsys: pytest.CaptureFixtur
         client.post(f"https://api.telegram.org/bot{FAKE_TELEGRAM_TOKEN}/sendMessage")
 
     log = capsys.readouterr().err
-    assert "api.telegram.org" in log  # httpx did write the URL
+    assert "/sendMessage" in log  # httpx did write the URL
     assert HIDDEN in log
     assert FAKE_TELEGRAM_TOKEN not in log
 
