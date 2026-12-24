@@ -9,18 +9,21 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from io import TextIOWrapper
 from itertools import batched
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, get_args
 
 import anthropic
 import typer
 
-from radar import db, dedupe, notify
+from radar import db, dedupe, icons, notify
 from radar.analyze import BATCH_SIZE, analyze_batch, new_client
 from radar.budget import BudgetError, get_cost
 from radar.config import ConfigError, Settings, load_settings, load_sources, require_secret
 from radar.fetch import FetchError, download, parse_feed
+from radar.label import Sample, load_sample, make_sample, save_sample
 from radar.logsafe import setup_logging
-from radar.models import AnalyzedItem, Source
+from radar.models import AnalyzedItem, Source, Topic
+from radar.report import Numbers, build_report
 
 # News that Claude is less sure about is not sent. Text that gives orders also gets a low value.
 MIN_CONFIDENCE = 0.5
@@ -155,6 +158,18 @@ def analyze(
         raise typer.Exit(1)
 
 
+def load_news(
+    connection: sqlite3.Connection, now: datetime
+) -> tuple[dict[int, AnalyzedItem], int, int]:
+    """Return the news to show, and how many unsure items and fresh ads were left out."""
+    # A fresh item can repeat a story from up to 48 hours before it, so we load twice that.
+    analyzed = db.get_analyzed_items(connection, now - 2 * dedupe.WINDOW)
+    news = {key: item for key, item in analyzed.items() if not item.is_ad}
+    items = {key: item for key, item in news.items() if item.confidence >= MIN_CONFIDENCE}
+    ads = sum(item.is_ad and item.published_at >= now - dedupe.WINDOW for item in analyzed.values())
+    return items, len(news) - len(items), ads
+
+
 @app.command()
 def digest(
     dry_run: Annotated[
@@ -167,15 +182,9 @@ def digest(
     now = datetime.now(UTC)
 
     with closing(db.open_database(settings.database_file, read_only=dry_run)) as connection:
-        # A fresh item can repeat a story from up to 48 hours before it, so we load twice that.
-        analyzed = db.get_analyzed_items(connection, now - 2 * dedupe.WINDOW)
-        news = {key: item for key, item in analyzed.items() if not item.is_ad}
-        items = {key: item for key, item in news.items() if item.confidence >= MIN_CONFIDENCE}
-        if len(items) < len(news):
-            typer.echo(f"{len(news) - len(items)} items left out, Claude was not sure of them")
-        ads = sum(
-            item.is_ad and item.published_at >= now - dedupe.WINDOW for item in analyzed.values()
-        )
+        items, unsure_news, ads = load_news(connection, now)
+        if unsure_news:
+            typer.echo(f"{unsure_news} items left out, Claude was not sure of them")
         ads_line = f"Left out {ads} ads from the last 48 hours"
         sent = db.get_sent_ids(connection)
         unsure = dedupe.find_unsure_pairs(items, sent, db.get_pair_answers(connection))
@@ -191,7 +200,7 @@ def digest(
 
         answers = db.get_pair_answers(connection)
         stories = dedupe.find_new_stories(items, sent, answers, now)
-        messages = notify.build_messages(items, stories, now)
+        messages = notify.build_messages(items, stories, ads, now)
         merged = sum(len(story) - 1 for story in stories)
         plan = f"{len(stories)} stories in {len(messages)} messages, {merged} duplicates merged"
         if dry_run:
@@ -255,6 +264,108 @@ def send_messages(
                 number + 1,
             )
             raise typer.Exit(1) from None
+
+
+@app.command()
+def report(
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Show the plan. No requests, and nothing is saved."),
+    ] = False,
+) -> None:
+    """Create the local HTML report about the last 48 hours."""
+    settings = load_settings()
+    sources = load_sources(settings.sources_file)
+    path = settings.report_file
+    now = datetime.now(UTC)
+
+    with closing(db.open_database(settings.database_file, read_only=dry_run)) as connection:
+        for source in sources:
+            if not icons.needs_icon(connection, source, now):
+                continue
+            if dry_run:
+                typer.echo(f"{source.name}: would request the icon")
+            elif icons.update_icon(connection, source, now):
+                typer.echo(f"{source.name}: icon saved")
+            else:
+                typer.echo(f"{source.name}: no icon that we accept")
+
+        items, unsure, ads = load_news(connection, now)
+        answers = db.get_pair_answers(connection)
+        # The report shows all fresh stories, also those that were already sent to Telegram.
+        stories = dedupe.find_new_stories(items, set(), answers, now)
+        if dry_run:
+            typer.echo(f"Would write {len(stories)} stories to {path}")
+            return
+        page = build_report(
+            [[items[item_id] for item_id in story] for story in stories],
+            {source.name: db.get_icon(connection, source.url)[0] for source in sources},
+            Numbers(
+                ads=ads,
+                unsure=unsure,
+                cost=db.get_spent_today(connection, now),
+                tokens=db.get_tokens_today(connection, now),
+            ),
+            now,
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # newline="\n": other line endings would change the fingerprints in the security policy.
+    path.write_text(page, encoding="utf-8", newline="\n")
+    typer.echo(f"Saved {len(stories)} stories to {path}")
+
+
+@app.command()
+def label(
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Show how many items are labelled. Nothing is saved."),
+    ] = False,
+) -> None:
+    """Choose the topic of 50 news items by hand. You can stop and continue later."""
+    settings = load_settings()
+    path = settings.sample_file
+    if path.exists():
+        sample = load_sample(path)
+    else:
+        with closing(db.open_database(settings.database_file, read_only=True)) as connection:
+            sample = make_sample(connection)
+        if dry_run:
+            typer.echo(f"Would save {len(sample.items)} random items to {path}")
+            return
+        save_sample(path, sample)
+
+    done = sum(item.topic is not None for item in sample.items)
+    typer.echo(f"{done} of {len(sample.items)} items are labelled")
+    if not dry_run:
+        ask_for_topics(sample, path)
+
+
+def ask_for_topics(sample: Sample, path: Path) -> None:
+    """Show the items without a topic one by one, and save the file after every answer."""
+    topics = get_args(Topic)
+    position = 0
+    while position < len(sample.items):
+        item = sample.items[position]
+        if item.topic is not None:
+            position += 1
+            continue
+        typer.echo(f"\n[{position + 1}/{len(sample.items)}] {item.source}\n{item.title}\n")
+        for number, topic in enumerate(topics, start=1):
+            typer.echo(f"  {number}  {topic}")
+        answer = typer.prompt("Number (b = back, q = stop)").strip().lower()
+        if answer == "q":
+            typer.echo("Saved. Run the same command to continue.")
+            return
+        if answer == "b":
+            position = max(position - 1, 0)
+            sample.items[position].topic = None  # this item is asked again
+        elif answer in [str(number) for number in range(1, len(topics) + 1)]:
+            item.topic = topics[int(answer) - 1]
+        else:
+            typer.echo(f"Please type a number from 1 to {len(topics)}, b or q")
+            continue
+        save_sample(path, sample)
+    typer.echo("All items are labelled. Thank you!")
 
 
 def main() -> None:

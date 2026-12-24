@@ -1,0 +1,94 @@
+"""Downloads the small icon of each news site and checks what it really is.
+
+An icon is a file from a stranger, so it gets the same checks as a feed: only allowed
+domains, only public IP addresses, and a size limit. We look at the bytes of the file,
+because a name such as "icon.png" proves nothing. SVG is refused: it can contain code.
+"""
+
+import hashlib
+import logging
+import sqlite3
+from datetime import datetime, timedelta
+
+import httpx
+
+from radar import db
+from radar.fetch import FetchError, download
+from radar.models import Source
+
+MAX_ICON_BYTES = 50 * 1024
+MAX_ICON_SIDE = 512  # pixels
+MAX_ICO_IMAGES = 20
+
+# A WordPress site without its own icon sends the WordPress logo. That is not the logo of
+# the news site, so we treat it as missing. This is the fingerprint (SHA-256) of the file.
+WORDPRESS_LOGO = "6bdb369337ac2496761c6f063bffea0aa6a91d4662279c399071a468251f51f0"
+
+KEEP_ICON = timedelta(days=30)
+RETRY_AFTER = timedelta(days=1)  # when we have no icon yet
+
+
+def get_image_type(body: bytes) -> str:
+    """Return "png" or "x-icon", or "" if the file is not a correct PNG or ICO."""
+    if is_png(body):
+        return "png"
+    if is_ico(body):
+        return "x-icon"
+    return ""
+
+
+def is_png(body: bytes) -> bool:
+    """A PNG starts with a fixed signature. Then comes IHDR, with the width and height."""
+    if len(body) < 33 or body[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+        return False
+    width = int.from_bytes(body[16:20], "big")
+    height = int.from_bytes(body[20:24], "big")
+    return 1 <= width <= MAX_ICON_SIDE and 1 <= height <= MAX_ICON_SIDE
+
+
+def is_ico(body: bytes) -> bool:
+    """An ICO starts with 0, 1 and a count. Then 16 bytes say where each image is."""
+    if body[:4] != b"\x00\x00\x01\x00":
+        return False
+    count = int.from_bytes(body[4:6], "little")
+    list_end = 6 + 16 * count
+    if not 1 <= count <= MAX_ICO_IMAGES or len(body) < list_end:
+        return False
+    for start in range(6, list_end, 16):
+        size = int.from_bytes(body[start + 8 : start + 12], "little")
+        offset = int.from_bytes(body[start + 12 : start + 16], "little")
+        if size == 0 or offset < list_end or offset + size > len(body):
+            return False
+        # Inside there is a PNG, or a bitmap whose header is 40 bytes long.
+        image = body[offset : offset + size]
+        if not is_png(image) and image[:4] != b"\x28\x00\x00\x00":
+            return False
+    return True
+
+
+def needs_icon(connection: sqlite3.Connection, source: Source, now: datetime) -> bool:
+    """Say if it is time to ask the site for its icon, and if the hourly limit allows it."""
+    image, tried_at = db.get_icon(connection, source.url)
+    wait = KEEP_ICON if image else RETRY_AFTER
+    is_time = tried_at is None or tried_at <= now - wait
+    return is_time and db.is_under_hourly_limit(connection, source.url, now)
+
+
+def update_icon(connection: sqlite3.Connection, source: Source, now: datetime) -> bool:
+    """Download one icon and store it. After a problem, an older icon stays."""
+    db.save_icon_try(connection, source.url, now)
+    # Every site has its icon at this address, unless it says otherwise in its pages.
+    address = str(httpx.URL(source.url).join("/favicon.ico"))
+    try:
+        icon = download(source.model_copy(update={"url": address}), max_bytes=MAX_ICON_BYTES)
+    except FetchError as error:
+        logging.warning("%s: no icon, %s", source.name, error)
+        return False
+    if not icon.body or not get_image_type(icon.body):
+        logging.warning("%s: no icon, the file is not a PNG or an ICO", source.name)
+        return False
+    if hashlib.sha256(icon.body).hexdigest() == WORDPRESS_LOGO:
+        logging.warning("%s: no icon, only the WordPress logo", source.name)
+        return False
+    db.save_icon(connection, source.url, icon.body)
+    return True

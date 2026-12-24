@@ -73,7 +73,8 @@ def test_second_run_sends_nothing(chat: list[str]) -> None:
     result = CliRunner().invoke(cli.app, ["digest"])
     assert result.exit_code == 0
     assert "Sent 1 stories in 1 messages, 1 duplicates merged" in result.output
-    assert "Site1</a>, <a" in chat[0]
+    assert "Site1</a> · <a" in chat[0]
+    assert "1 სიახლე · 2 წყარო · 1 დუბლიკატი გაერთიანდა" in chat[0]
     assert sent_ids() == {1, 2}
 
     result = CliRunner().invoke(cli.app, ["digest"])
@@ -158,6 +159,7 @@ def test_ads_are_counted_but_not_sent(chat: list[str], monkeypatch: pytest.Monke
     assert "Sent 1 stories" in result.output
     assert result.output.endswith("Left out 2 ads from the last 48 hours\n")
     assert "Site4" in chat[0] and "Site1" not in chat[0]
+    assert "2 რეკლამა გამოტოვდა" in chat[0]
     assert fake.requests == []  # no money is spent on comparing ads
     count = sqlite3.connect(FILE).execute("SELECT COUNT(*) FROM analyses WHERE is_ad = 1")
     assert count.fetchone() == (3,)  # the ads stay in the database

@@ -207,6 +207,13 @@ def test_reading_stops_at_the_size_limit(monkeypatch: pytest.MonkeyPatch) -> Non
     assert len(sent) == 6  # stopped just after 5 MB
 
 
+def test_smaller_limit_for_icons_works(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_site(monkeypatch, lambda request: httpx.Response(200, content=b"x" * 11))
+    with pytest.raises(FetchError, match="larger than 10 bytes"):
+        download(SOURCE, max_bytes=10)
+    assert download(SOURCE, max_bytes=11).body == b"x" * 11
+
+
 def test_slow_download_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_site(monkeypatch, lambda request: httpx.Response(200, content=b"ok"))
     monkeypatch.setattr(fetch, "TOTAL_SECONDS", -1)

@@ -39,6 +39,8 @@ class Settings(BaseSettings):
 
     sources_file: Path = Path("sources.toml")
     database_file: Path = Path("data/radar.db")
+    report_file: Path = Path("reports/report.html")
+    sample_file: Path = Path("evals/sample.json")
 
 
 def load_settings() -> Settings:

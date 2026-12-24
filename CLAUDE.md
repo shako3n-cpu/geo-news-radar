@@ -17,13 +17,15 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 | Collect news | `uv run radar collect` (plan only: `--dry-run`) |
 | Analyse with Claude (costs money) | `uv run radar analyze` (plan only: `--dry-run`) |
 | Send the digest to Telegram (may cost a little) | `uv run radar digest` (preview only: `--dry-run`) |
+| Create the HTML report | `uv run radar report` (plan only: `--dry-run`) |
+| Label 50 items by hand | `uv run radar label` (progress only: `--dry-run`) |
 | Test | `uv run pytest` |
 | Lint | `uv run ruff check .` |
 | Format | `uv run ruff format .` |
 | Type check | `uv run mypy src tests` |
 
 ## Structure
-Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`, `models.py`, `clean.py`, `fetch.py`, `db.py`, `budget.py`, `analyze.py`, `dedupe.py`, `notify.py`.
+Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`, `models.py`, `clean.py`, `fetch.py`, `db.py`, `budget.py`, `analyze.py`, `dedupe.py`, `notify.py`, `words.py`, `icons.py`, `report.py`, `label.py`.
 
 - `src/radar/cli.py`: the `radar` commands
 - `src/radar/config.py`: settings from `.env` (every name starts with `RADAR_`) and the list in `sources.toml`
@@ -34,10 +36,13 @@ Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`
 - `src/radar/analyze.py`: Claude API calls
 - `src/radar/dedupe.py`: duplicate detection
 - `src/radar/notify.py`: Telegram messages
-- `src/radar/report.py`: HTML report
+- `src/radar/words.py`: Georgian dates and topic emoji
+- `src/radar/icons.py`: icons of the sources, PNG or ICO only
+- `src/radar/report.py`: HTML report, with its page, style and script in `templates/`
+- `src/radar/label.py`: the sample for measuring accuracy
 - `src/radar/budget.py`: spending limit
 - `src/radar/logsafe.py`: hides secrets in logs
-- `tests/`: tests, `evals/`: hand-labelled samples, `docs/`: documentation
+- `tests/`: tests, `evals/`: hand-labelled sample (not in git), `docs/`: documentation
 - `sources.toml`: RSS sources and allowed domains
 
 ## Hard rules
@@ -65,4 +70,4 @@ Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`
 - Always show the source name and a link to the original.
 - No profiles of people. Extract only organisations and places.
 - Delete records older than 30 days.
-- At most 4 requests per hour to each source, with `ETag` / `If-Modified-Since` and a clear User-Agent.
+- At most 4 requests per hour to each source, icons included, with `ETag` / `If-Modified-Since` and a clear User-Agent.

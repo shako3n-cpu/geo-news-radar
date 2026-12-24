@@ -1,11 +1,12 @@
 import json
 from datetime import UTC, datetime
+from typing import get_args
 
 import httpx
 import pytest
 
 from radar import notify
-from radar.models import AnalyzedItem
+from radar.models import AnalyzedItem, Topic
 from radar.notify import (
     MAX_MESSAGE,
     NotSentError,
@@ -16,6 +17,7 @@ from radar.notify import (
     send_message,
     to_plain,
 )
+from radar.words import TOPIC_EMOJI
 
 NOW = datetime(2026, 12, 24, 21, 0, tzinfo=UTC)  # already 25 December in Georgia
 TOKEN = "123456789" + ":" + "Ab3_" * 9
@@ -42,8 +44,8 @@ def make(number: int = 1, **changes: object) -> AnalyzedItem:
 def test_story_has_a_summary_and_a_link_to_every_source() -> None:
     story = [make(1), make(2, source="Two"), make(3, source="One")]
     assert format_story(story) == (
-        "▪️ ამბავი ნომერი 1.\n"
-        '<a href="https://news.example/1">One</a>, <a href="https://news.example/2">Two</a>\n\n'
+        "• ამბავი ნომერი 1.\n"
+        '<a href="https://news.example/1">One</a> · <a href="https://news.example/2">Two</a>\n\n'
     )
 
 
@@ -70,20 +72,24 @@ def test_summary_cannot_create_links_or_new_lines() -> None:
 
 def test_messages_are_sorted_by_topic_and_dated_in_georgian_time() -> None:
     items = {1: make(1, topic="სპორტი"), 2: make(2), 3: make(3, topic="სპორტი")}
-    messages = build_messages(items, [[1], [2], [3]], NOW)
+    messages = build_messages(items, [[1], [2], [3]], 0, NOW)
     assert len(messages) == 1
     assert to_plain(messages[0].text).splitlines() == [
-        "📰 ახალი ამბები · 25.12.2026",
+        "📡 Geo News Radar",
+        "პარასკევი, 25 დეკემბერი, 2026",
+        "3 სიახლე · 1 წყარო · 0 დუბლიკატი გაერთიანდა · 0 რეკლამა გამოტოვდა",
         "",
-        "პოლიტიკა",
-        "▪️ ამბავი ნომერი 2.",
+        "🏛️ პოლიტიკა",
+        "",
+        "• ამბავი ნომერი 2.",
         "One",
         "",
-        "სპორტი",
-        "▪️ ამბავი ნომერი 1.",
+        "⚽ სპორტი",
+        "",
+        "• ამბავი ნომერი 1.",
         "One",
         "",
-        "▪️ ამბავი ნომერი 3.",
+        "• ამბავი ნომერი 3.",
         "One",
     ]
     assert messages[0].item_ids == [2, 1, 3]
@@ -91,13 +97,36 @@ def test_messages_are_sorted_by_topic_and_dated_in_georgian_time() -> None:
 
 def test_long_digest_is_split_and_nothing_is_lost() -> None:
     items = {n: make(n, summary_ka="ა😀" * 150) for n in range(1, 41)}
-    messages = build_messages(items, [[n] for n in items], NOW)
+    messages = build_messages(items, [[n] for n in items], 0, NOW)
     assert len(messages) > 1
     for message in messages:
         assert get_length(message.text) <= MAX_MESSAGE
         assert "<b>პოლიტიკა</b>" in message.text
         assert message.text.count("<a ") == message.text.count("</a>") == len(message.item_ids)
     assert [item_id for message in messages for item_id in message.item_ids] == list(items)
+    # Every story is whole, and all of it is in one message.
+    for number, item in items.items():
+        story = format_story([item])
+        assert [story in message.text for message in messages].count(True) == 1, number
+    assert messages[0].text.startswith("📡") and "📡" not in messages[1].text
+
+
+def test_header_counts_only_what_is_in_the_digest() -> None:
+    items = {
+        1: make(1),
+        2: make(2, source="Two"),
+        3: make(3, source="Three", topic="სპორტი"),
+        4: make(4, source="Four", link="https://news.example/" + "&" * 1900),  # does not fit
+    }
+    text = build_messages(items, [[1, 2], [3], [4]], 7, NOW)[0].text
+    assert "\n2 სიახლე · 3 წყარო · 1 დუბლიკატი გაერთიანდა · 7 რეკლამა გამოტოვდა\n" in text
+
+
+@pytest.mark.parametrize("topic", get_args(Topic))
+def test_every_topic_has_one_emoji(topic: str) -> None:
+    text = build_messages({1: make(1, topic=topic)}, [[1]], 0, NOW)[0].text
+    assert f"{TOPIC_EMOJI[topic]} <b>{topic}</b>\n\n• " in text  # type: ignore[index]
+    assert len(set(TOPIC_EMOJI.values())) == len(get_args(Topic))
 
 
 def test_very_long_links_do_not_break_the_limit() -> None:
@@ -108,11 +137,11 @@ def test_very_long_links_do_not_break_the_limit() -> None:
     # Every "&" becomes five characters, so this link does not fit at all.
     huge = make(9, link="https://news.example/" + "&" * 1900)
     assert format_story([huge]) == ""
-    assert build_messages({9: huge}, [[9]], NOW) == []
+    assert build_messages({9: huge}, [[9]], 0, NOW) == []
 
 
 def test_no_stories_means_no_message() -> None:
-    assert build_messages({}, [], NOW) == []
+    assert build_messages({}, [], 0, NOW) == []
 
 
 # --- Sending ---

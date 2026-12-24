@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{ policy }}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Geo News Radar · {{ date }}</title>
+<style>{{ style }}</style>
+</head>
+<body>
+
+{# The icon of a source, or a coloured circle with its first letter. #}
+{% macro badge(source) %}
+{% if source.icon %}<img class="icon" src="{{ source.icon }}" alt="" width="20" height="20">
+{% else %}<span class="icon letter color{{ source.color }}" aria-hidden="true">{{ source.letter }}</span>
+{% endif %}
+{% endmacro %}
+
+{# One row of the chart. It is also the button that filters by this topic. #}
+{% macro topic_row(value, emoji, name, count) %}
+<button type="button" class="topic-row" data-filter="topic" data-value="{{ value }}" aria-pressed="{{ 'true' if value == 'all' else 'false' }}">
+<span class="topic-name">{% if emoji %}<span class="emoji" aria-hidden="true">{{ emoji }}</span>{% endif %}{{ name }}</span>
+<span class="topic-count">{{ count }}</span>
+{% if value != "all" %}<svg class="bar" aria-hidden="true"><rect rx="4" height="8" width="{{ (100 * count / largest) | round(1) }}%"/></svg>{% endif %}
+</button>
+{% endmacro %}
+
+<header class="masthead">
+<div class="page masthead-inner">
+<svg class="rings" viewBox="0 0 400 400" aria-hidden="true"><circle cx="200" cy="200" r="50"/><circle cx="200" cy="200" r="100"/><circle cx="200" cy="200" r="150"/><circle cx="200" cy="200" r="199"/><path class="sweep" d="M200 200 L30 97 A199 199 0 0 1 97 30 Z"/></svg>
+<h1>Geo News Radar</h1>
+<p class="date">{{ date }}<span class="window">ბოლო {{ hours }} საათის ამბები</span></p>
+<dl class="stats">
+<div><dt>სიახლე</dt><dd>{{ cards | length }}</dd></div>
+<div><dt>წყარო</dt><dd>{{ sources | length }}</dd></div>
+<div><dt>დუბლიკატი გაერთიანდა</dt><dd>{{ merged }}</dd></div>
+<div><dt>რეკლამა გამოტოვდა</dt><dd>{{ ads }}</dd></div>
+</dl>
+</div>
+</header>
+
+<div class="page layout">
+{% if cards %}
+<aside class="filters">
+<section aria-labelledby="topics-title">
+<h2 id="topics-title">თემები</h2>
+<div class="topic-chart">
+{{ topic_row("all", "", "ყველა თემა", cards | length) }}
+{% for topic in topics %}{{ topic_row(loop.index0, topic.emoji, topic.name, topic.cards | length) }}{% endfor %}
+</div>
+</section>
+<section aria-labelledby="sources-title">
+<h2 id="sources-title">წყაროები</h2>
+<div class="chips">
+<button type="button" class="chip" data-filter="source" data-value="all" aria-pressed="true">ყველა წყარო</button>
+{% for source in sources %}
+<button type="button" class="chip" data-filter="source" data-value="{{ source.number }}" aria-pressed="false">{{ badge(source) }}{{ source.name }}</button>
+{% endfor %}
+</div>
+</section>
+</aside>
+
+<main>
+<p class="nothing" id="nothing" role="status" hidden>ამ თემაზე არჩეულ წყაროს სიახლე არ აქვს. აირჩიე სხვა თემა ან „ყველა წყარო“.</p>
+{% for topic in topics %}
+<section class="topic" data-topic="{{ loop.index0 }}" aria-labelledby="topic{{ loop.index0 }}">
+<h2 id="topic{{ loop.index0 }}"><span class="emoji" aria-hidden="true">{{ topic.emoji }}</span>{{ topic.name }}</h2>
+<div class="cards">
+{% for card in topic.cards %}
+<article class="card" data-sources="{{ card.links | map(attribute='source.number') | join(' ') }}">
+<h3><a href="{{ card.link }}" target="_blank" rel="noopener noreferrer">{{ card.title }}</a></h3>
+<p>{{ card.summary }}</p>
+<footer>
+{% for link in card.links %}
+<a class="source" href="{{ link.address }}" target="_blank" rel="noopener noreferrer">{{ badge(link.source) }}{{ link.source.name }}</a>
+{% endfor %}
+<time>{{ card.time }}</time>
+</footer>
+</article>
+{% endfor %}
+</div>
+</section>
+{% endfor %}
+</main>
+{% else %}
+<main class="empty">
+<h2>ბოლო {{ hours }} საათში ახალი ამბავი არ არის</h2>
+<p>შეაგროვე და გააანალიზე სიახლეები, მერე ანგარიში თავიდან შექმენი:</p>
+<pre>uv run radar collect
+uv run radar analyze
+uv run radar report</pre>
+</main>
+{% endif %}
+</div>
+
+<footer class="page about">
+<p>შეჯამებებს და თემებს Claude ადგენს და შეიძლება შეცდეს. სრული ამბავი ორიგინალ საიტზეა.</p>
+{% if unsure %}<p>{{ unsure }} სიახლე აქ არ ჩანს, რადგან Claude მათში დარწმუნებული არ იყო.</p>{% endif %}
+<p>შეიქმნა {{ created }}-ზე. Claude API დღეს: ${{ "%.4f" | format(cost) }}, {{ tokens }} ტოკენი.</p>
+</footer>
+
+<script>{{ script }}</script>
+</body>
+</html>

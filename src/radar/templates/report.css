@@ -1,0 +1,147 @@
+:root {
+  --background: #edf1f6;
+  --surface: #ffffff;
+  --text: #14213a;
+  --quiet: #55637a;
+  --line: #d5dde8;
+  --accent: #1d5fa8;
+  --accent-soft: #e3edf9;
+  --masthead: #12305c;
+  --masthead-quiet: #b9cbe6;
+  --gold: #f0b429;
+  /* Fonts that are already on the computer and have Georgian letters. */
+  --font: "FiraGO", "Noto Sans Georgian", "Segoe UI", system-ui, "Helvetica Neue", "DejaVu Sans", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0d131c;
+    --surface: #161f2c;
+    --text: #e6ecf4;
+    --quiet: #9aa8bd;
+    --line: #2a374b;
+    --accent: #5b9ae0;
+    --accent-soft: #1d3049;
+    --masthead: #10284b;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font: 16px/1.55 var(--font);
+  overflow-wrap: anywhere;
+}
+
+h1, h2, h3, p, dl, dd { margin: 0; }
+a { color: inherit; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; border-radius: 4px; }
+
+.page { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+
+/* The top of the page */
+.masthead { background: var(--masthead); color: #ffffff; overflow: hidden; }
+.masthead-inner { position: relative; padding-top: 36px; padding-bottom: 32px; }
+.masthead h1 { position: relative; font-size: 40px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
+.date { position: relative; margin-top: 6px; color: var(--masthead-quiet); }
+.window::before { content: "·"; margin: 0 8px; }
+.rings { position: absolute; right: -40px; top: -90px; width: 420px; height: 420px; }
+.rings circle { fill: none; stroke: #ffffff; stroke-opacity: 0.16; }
+.rings .sweep { fill: #8fc1ff; fill-opacity: 0.2; }
+.stats { position: relative; display: flex; flex-wrap: wrap; gap: 16px 40px; margin-top: 28px; }
+.stats div { display: flex; flex-direction: column-reverse; }
+.stats dd { font-size: 32px; line-height: 1.2; font-weight: 600; }
+.stats dt { font-size: 14px; color: var(--masthead-quiet); }
+
+/* Filters on the left, news on the right */
+.layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 40px; padding-top: 32px; }
+.filters { position: sticky; top: 24px; align-self: start; display: grid; gap: 28px; }
+.filters h2 { font-size: 15px; font-weight: 600; margin-bottom: 8px; color: var(--quiet); }
+
+.topic-chart { display: grid; gap: 2px; margin: 0 -10px; }
+.topic-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  padding: 7px 10px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  font-size: 15px;
+}
+.topic-row:hover { background: var(--accent-soft); }
+.topic-row[aria-pressed="true"] { background: var(--accent-soft); font-weight: 600; }
+.topic-row.no-items { color: var(--quiet); opacity: 0.6; }
+.topic-count { font-variant-numeric: tabular-nums; }
+.emoji { margin-right: 8px; }
+.bar { grid-column: 1 / -1; display: block; width: 100%; height: 8px; overflow: hidden; }
+.bar rect { fill: var(--accent); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 14px;
+}
+.chip:hover { border-color: var(--accent); }
+.chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+
+/* The icon of a source. The white plate keeps dark icons visible in dark mode. */
+.icon { flex: none; width: 20px; height: 20px; border-radius: 5px; background: #ffffff; object-fit: contain; }
+.letter { display: inline-grid; place-items: center; border-radius: 50%; color: #ffffff; font-size: 12px; font-weight: 700; line-height: 1; }
+.color0 { background: #1d5fa8; }
+.color1 { background: #0f766e; }
+.color2 { background: #9d2b4b; }
+.color3 { background: #7a4fa3; }
+.color4 { background: #8a5a00; }
+.color5 { background: #3f6212; }
+
+/* The news */
+.topic + .topic { margin-top: 40px; }
+.topic h2 { font-size: 22px; line-height: 1.3; margin-bottom: 14px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 16px; }
+.card { display: flex; flex-direction: column; gap: 8px; padding: 18px 20px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.card h3 { font-size: 17px; line-height: 1.4; font-weight: 600; }
+.card h3 a { text-decoration: none; }
+.card h3 a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.card p { font-size: 15px; color: var(--quiet); }
+.card footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: auto; padding-top: 8px; font-size: 14px; }
+.source { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
+.source:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.card time { margin-left: auto; color: var(--quiet); font-variant-numeric: tabular-nums; }
+
+.nothing { color: var(--quiet); }
+.empty { grid-column: 1 / -1; }
+.empty pre { display: inline-block; padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+
+.about { margin-top: 48px; padding-top: 20px; padding-bottom: 40px; color: var(--quiet); font-size: 14px; }
+
+@media (max-width: 860px) {
+  .page { padding-left: 16px; padding-right: 16px; }
+  .masthead-inner { padding-top: 26px; padding-bottom: 24px; }
+  .masthead h1 { font-size: 31px; }
+  .rings { right: -210px; top: -210px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; margin-top: 20px; }
+  .stats dd { font-size: 26px; }
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-top: 24px; }
+  .filters { position: static; }
+  .topic-chart { grid-template-columns: 1fr 1fr; }
+  .topic-row[data-value="all"] { grid-column: 1 / -1; }
+}
+
+@media print {
+  .filters { display: none; }
+  .layout { display: block; }
+  .card { break-inside: avoid; }
+}

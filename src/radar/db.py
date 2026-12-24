@@ -11,6 +11,8 @@ from radar.models import Analysis, AnalyzedItem, NewsItem
 KEEP_DAYS = 30
 # One request in 15 minutes is at most 4 requests per hour.
 REQUEST_INTERVAL = timedelta(minutes=15)
+# Icons are requested from the same sites, so feeds and icons together have this limit.
+MAX_REQUESTS_PER_HOUR = 4
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS items (
@@ -27,6 +29,17 @@ CREATE TABLE IF NOT EXISTS feeds (
     requested_at TEXT NOT NULL,
     etag TEXT NOT NULL DEFAULT '',
     last_modified TEXT NOT NULL DEFAULT ''
+);
+-- Every request of the last hour, for feeds and for icons. "url" is the feed of the source.
+CREATE TABLE IF NOT EXISTS requests (
+    url TEXT NOT NULL,
+    requested_at TEXT NOT NULL
+);
+-- The icon of each source. The image is empty if the site has none that we accept.
+CREATE TABLE IF NOT EXISTS icons (
+    url TEXT PRIMARY KEY,
+    tried_at TEXT NOT NULL,
+    image BLOB NOT NULL DEFAULT x''
 );
 -- An item without a row here is not analysed yet. A failed item has only a status.
 CREATE TABLE IF NOT EXISTS analyses (
@@ -97,7 +110,27 @@ def open_database(path: Path, read_only: bool = False) -> sqlite3.Connection:
 def may_request(connection: sqlite3.Connection, url: str, now: datetime) -> bool:
     """Say if enough time has passed since the last request to this feed."""
     row = connection.execute("SELECT requested_at FROM feeds WHERE url = ?", (url,)).fetchone()
-    return row is None or datetime.fromisoformat(row[0]) <= now - REQUEST_INTERVAL
+    waited = row is None or datetime.fromisoformat(row[0]) <= now - REQUEST_INTERVAL
+    return waited and is_under_hourly_limit(connection, url, now)
+
+
+def is_under_hourly_limit(connection: sqlite3.Connection, url: str, now: datetime) -> bool:
+    """Say if a source had fewer than 4 requests in the last hour. Icons count too."""
+    row = connection.execute(
+        "SELECT COUNT(*) FROM requests WHERE url = ? AND requested_at > ?",
+        (url, to_text(now - timedelta(hours=1))),
+    ).fetchone()
+    return int(row[0]) < MAX_REQUESTS_PER_HOUR
+
+
+def log_request(connection: sqlite3.Connection, url: str, now: datetime) -> None:
+    """Remember a request for the hourly limit, and forget those that are too old to matter."""
+    connection.execute(
+        "INSERT INTO requests (url, requested_at) VALUES (?, ?)", (url, to_text(now))
+    )
+    connection.execute(
+        "DELETE FROM requests WHERE requested_at <= ?", (to_text(now - timedelta(hours=1)),)
+    )
 
 
 def save_request_time(connection: sqlite3.Connection, url: str, now: datetime) -> None:
@@ -107,6 +140,29 @@ def save_request_time(connection: sqlite3.Connection, url: str, now: datetime) -
             "ON CONFLICT (url) DO UPDATE SET requested_at = excluded.requested_at",
             (url, to_text(now)),
         )
+        log_request(connection, url, now)
+
+
+def get_icon(connection: sqlite3.Connection, url: str) -> tuple[bytes, datetime | None]:
+    """Return the stored icon of a source (b"" if there is none) and when we last asked for it."""
+    row = connection.execute("SELECT image, tried_at FROM icons WHERE url = ?", (url,)).fetchone()
+    return (row[0], datetime.fromisoformat(row[1])) if row else (b"", None)
+
+
+def save_icon_try(connection: sqlite3.Connection, url: str, now: datetime) -> None:
+    """Store the time before an icon is requested, so that failed requests count too."""
+    with connection:
+        connection.execute(
+            "INSERT INTO icons (url, tried_at) VALUES (?, ?) "
+            "ON CONFLICT (url) DO UPDATE SET tried_at = excluded.tried_at",
+            (url, to_text(now)),
+        )
+        log_request(connection, url, now)
+
+
+def save_icon(connection: sqlite3.Connection, url: str, image: bytes) -> None:
+    with connection:
+        connection.execute("UPDATE icons SET image = ? WHERE url = ?", (image, url))
 
 
 def get_feed_headers(connection: sqlite3.Connection, url: str) -> tuple[str, str]:
@@ -188,6 +244,25 @@ def get_new_items(connection: sqlite3.Connection, limit: int) -> dict[int, NewsI
         )
         for row in rows
     }
+
+
+def get_random_new_items(connection: sqlite3.Connection, limit: int) -> list[NewsItem]:
+    """Return random items that Claude has never seen."""
+    rows = connection.execute(
+        "SELECT source, title, link, published_at, description FROM items "
+        "WHERE id NOT IN (SELECT item_id FROM analyses) ORDER BY RANDOM() LIMIT ?",
+        (limit,),
+    )
+    return [
+        NewsItem(
+            source=row[0],
+            title=row[1],
+            link=row[2],
+            published_at=datetime.fromisoformat(row[3]),
+            description=row[4],
+        )
+        for row in rows
+    ]
 
 
 def save_analysis(connection: sqlite3.Connection, analysis: Analysis, now: datetime) -> None:
@@ -304,11 +379,23 @@ def save_real_cost(
         )
 
 
+def get_tokens_today(connection: sqlite3.Connection, now: datetime) -> int:
+    """Return the tokens of all calls since midnight, in UTC: input and output together."""
+    row = connection.execute(
+        "SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM api_calls WHERE called_at >= ?",
+        (to_text(get_midnight(now)),),
+    ).fetchone()
+    return int(row[0])
+
+
+def get_midnight(now: datetime) -> datetime:
+    return now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def get_spent_today(connection: sqlite3.Connection, now: datetime) -> float:
     """Return the cost of all calls since midnight, in UTC."""
-    midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     row = connection.execute(
         "SELECT COALESCE(SUM(cost_usd), 0) FROM api_calls WHERE called_at >= ?",
-        (to_text(midnight),),
+        (to_text(get_midnight(now)),),
     ).fetchone()
     return float(row[0])

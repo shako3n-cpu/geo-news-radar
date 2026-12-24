@@ -96,8 +96,10 @@ def new_client() -> httpx.Client:
     return httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=False, trust_env=False)
 
 
-def download(source: Source, etag: str = "", last_modified: str = "") -> Download:
-    """Download a feed. Every redirect passes the same checks as the first address."""
+def download(
+    source: Source, etag: str = "", last_modified: str = "", max_bytes: int = MAX_BYTES
+) -> Download:
+    """Download a feed or an icon. Every redirect passes the same checks as the first address."""
     # "identity" means: no compression, so a small answer cannot grow into a huge one.
     headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
     if etag:
@@ -132,7 +134,7 @@ def download(source: Source, etag: str = "", last_modified: str = "") -> Downloa
                 if response.status_code != 200:
                     raise FetchError(f"the site answered with status {response.status_code}")
                 return Download(
-                    read_body(response, deadline),
+                    read_body(response, deadline, max_bytes),
                     safe_header(response, "ETag"),
                     safe_header(response, "Last-Modified"),
                 )
@@ -141,15 +143,15 @@ def download(source: Source, etag: str = "", last_modified: str = "") -> Downloa
     raise FetchError(f"more than {MAX_REDIRECTS} redirects")
 
 
-def read_body(response: httpx.Response, deadline: float) -> bytes:
+def read_body(response: httpx.Response, deadline: float, max_bytes: int) -> bytes:
     """Read the answer piece by piece, and stop at the size or time limit."""
     if response.headers.get("Content-Encoding", "identity") != "identity":
         raise FetchError("the answer is compressed, but we asked for no compression")
     body = b""
     for chunk in response.iter_bytes():
         body += chunk
-        if len(body) > MAX_BYTES:
-            raise FetchError(f"the answer is larger than {MAX_BYTES} bytes")
+        if len(body) > max_bytes:
+            raise FetchError(f"the answer is larger than {max_bytes} bytes")
         if time.monotonic() > deadline:
             raise FetchError(f"the download took longer than {TOTAL_SECONDS} seconds")
     return body
