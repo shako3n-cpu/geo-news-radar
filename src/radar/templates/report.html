@@ -98,6 +98,7 @@ uv run radar report</pre>
 <footer class="page about">
 <p>შეჯამებებს და თემებს Claude ადგენს და შეიძლება შეცდეს. სრული ამბავი ორიგინალ საიტზეა.</p>
 {% if unsure %}<p>{{ unsure }} სიახლე აქ არ ჩანს, რადგან Claude მათში დარწმუნებული არ იყო.</p>{% endif %}
+{% if off_topic %}<p>{{ off_topic }} სიახლე აქ არ ჩანს, რადგან მათი თემა ფილტრში არჩეული არ არის.</p>{% endif %}
 <p>შეიქმნა {{ created }}-ზე. Claude API დღეს: ${{ "%.4f" | format(cost) }}, {{ tokens }} ტოკენი.</p>
 </footer>
 

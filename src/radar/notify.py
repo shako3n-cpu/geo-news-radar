@@ -69,19 +69,27 @@ def format_story(story: list[AnalyzedItem]) -> str:
     return text + " · ".join(links.values()) + "\n\n" if links else ""
 
 
-def format_header(stories: list[list[AnalyzedItem]], ads: int, now: datetime) -> str:
+def format_header(
+    stories: list[list[AnalyzedItem]], ads: int, off_topic: int, now: datetime
+) -> str:
     """Return the name, the date and one line of statistics about the stories below it."""
     sources = {item.source for story in stories for item in story}
     merged = sum(len(story) - 1 for story in stories)
+    # The last part is there only if the topic filter left something out.
+    filtered = f" · {off_topic} გამოტოვა თემების ფილტრმა" if off_topic else ""
     return (
         f"📡 <b>Geo News Radar</b>\n{format_date(now)}\n"
         f"{len(stories)} სიახლე · {len(sources)} წყარო · "
-        f"{merged} დუბლიკატი გაერთიანდა · {ads} რეკლამა გამოტოვდა\n\n"
+        f"{merged} დუბლიკატი გაერთიანდა · {ads} რეკლამა გამოტოვდა{filtered}\n\n"
     )
 
 
 def build_messages(
-    items: dict[int, AnalyzedItem], stories: list[list[int]], ads: int, now: datetime
+    items: dict[int, AnalyzedItem],
+    stories: list[list[int]],
+    ads: int,
+    off_topic: int,
+    now: datetime,
 ) -> list[Message]:
     """Put the stories into as few messages as possible, sorted by topic."""
     topics = get_args(Topic)
@@ -93,7 +101,7 @@ def build_messages(
 
     # Only the stories that are really in the digest are counted in the header.
     shown = [[items[item_id] for item_id in story] for _, story in blocks]
-    messages = [Message(format_header(shown, ads, now))]
+    messages = [Message(format_header(shown, ads, off_topic, now))]
     last_topic = ""
     for text, story in blocks:
         topic = items[story[0]].topic

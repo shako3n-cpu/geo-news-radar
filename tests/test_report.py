@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from test_digest import APPLES, FILE, add_items
-from test_icons import SVG, make_ico, make_png
+from test_icons import SVG, make_ico, make_jpeg, make_png
 from test_notify import NOW, make
 from typer.testing import CliRunner
 
@@ -17,7 +17,7 @@ from radar import cli, db, icons, notify
 from radar.models import AnalyzedItem
 from radar.report import Numbers, build_report
 
-NUMBERS = Numbers(ads=9, unsure=2, cost=0.2799, tokens=72783)
+NUMBERS = Numbers(ads=9, unsure=2, off_topic=15, cost=0.2799, tokens=72783)
 REPORT = Path("reports/report.html")
 
 
@@ -44,6 +44,7 @@ def test_page_shows_the_news_and_the_statistics() -> None:
     assert "სიახლე 2 წყარო 2 დუბლიკატი გაერთიანდა 1 რეკლამა გამოტოვდა 9" in text
     assert "$0.2799, 72 783 ტოკენი" in text
     assert "2 სიახლე აქ არ ჩანს" in text
+    assert "15 სიახლე აქ არ ჩანს, რადგან მათი თემა" in text
     assert "სათაური ამბავი ნომერი 1." in text
     assert text.index("გოლი") > text.index("ამბავი ნომერი 1.")  # sport comes after politics
     assert "ეკონომიკა" not in text  # topics without news are left out
@@ -102,10 +103,14 @@ def test_page_loads_nothing_from_the_internet() -> None:
 def test_icon_or_first_letter_is_shown() -> None:
     page = build(
         [make(1, source="Png")], [make(2, source="ico")], [make(3, source="evil")], [make(4)],
-        images={"Png": make_png(), "ico": make_ico(make_png()), "evil": SVG},
+        [make(5, source="Jpeg")],
+        images={
+            "Png": make_png(), "ico": make_ico(make_png()), "evil": SVG, "Jpeg": make_jpeg(),
+        },
     )  # fmt: skip
     assert "data:image/png;base64," + base64.b64encode(make_png()).decode() in page
     assert "data:image/x-icon;base64," in page
+    assert "data:image/jpeg;base64," in page
     assert "svg+xml" not in page
     letters = re.findall(
         r'<span class="icon letter color[0-5]" aria-hidden="true">(.)</span>', page
@@ -162,6 +167,19 @@ def test_report_is_written_without_calls_to_claude_or_telegram(
     # The icon is stored now, so the second run does not ask for it.
     monkeypatch.setattr(icons, "update_icon", forbidden)
     assert CliRunner().invoke(cli.app, ["report"]).exit_code == 0
+
+
+def test_topic_filter_works_in_the_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(icons, "needs_icon", lambda *args: False)
+    monkeypatch.setenv("RADAR_TOPICS", "sport")
+    add_items("მთავრობის ამბავი")
+    add_items("მატჩის ამბავი", topic="სპორტი")
+    result = CliRunner().invoke(cli.app, ["report"])
+    assert "Topic filter left out 1 items from the last 48 hours" in result.output
+    page = REPORT.read_text(encoding="utf-8")
+    assert "მატჩის ამბავი" in page
+    assert "მთავრობის ამბავი" not in page and "პოლიტიკა" not in page
+    assert "1 სიახლე აქ არ ჩანს, რადგან მათი თემა" in page
 
 
 def test_dry_run_requests_and_writes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

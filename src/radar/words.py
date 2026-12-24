@@ -34,6 +34,18 @@ TOPIC_EMOJI: dict[Topic, str] = {
     "სხვა": "📌",
 }
 
+# The names for RADAR_TOPICS in .env, because Latin letters are safer there.
+TOPIC_NAMES: dict[str, Topic] = {
+    "politics": "პოლიტიკა",
+    "economy": "ეკონომიკა",
+    "technology": "ტექნოლოგია",
+    "society": "საზოგადოება",
+    "sport": "სპორტი",
+    "culture": "კულტურა",
+    "world": "მსოფლიო",
+    "other": "სხვა",
+}
+
 
 def format_date(moment: datetime) -> str:
     """Return the date in Georgia, for example "ხუთშაბათი, 24 დეკემბერი, 2026"."""

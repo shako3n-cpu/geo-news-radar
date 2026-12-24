@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import time
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from io import TextIOWrapper
@@ -158,16 +159,38 @@ def analyze(
         raise typer.Exit(1)
 
 
+@dataclass
+class LeftOut:
+    """How many items are in the database but not in the digest or the report."""
+
+    ads: int
+    unsure: int
+    off_topic: int  # the topic is not in RADAR_TOPICS
+
+
 def load_news(
-    connection: sqlite3.Connection, now: datetime
-) -> tuple[dict[int, AnalyzedItem], int, int]:
-    """Return the news to show, and how many unsure items and fresh ads were left out."""
+    connection: sqlite3.Connection, topics: list[Topic], now: datetime
+) -> tuple[dict[int, AnalyzedItem], LeftOut]:
+    """Return the news to show, and how many items were left out. Each one is counted once."""
     # A fresh item can repeat a story from up to 48 hours before it, so we load twice that.
     analyzed = db.get_analyzed_items(connection, now - 2 * dedupe.WINDOW)
     news = {key: item for key, item in analyzed.items() if not item.is_ad}
-    items = {key: item for key, item in news.items() if item.confidence >= MIN_CONFIDENCE}
-    ads = sum(item.is_ad and item.published_at >= now - dedupe.WINDOW for item in analyzed.values())
-    return items, len(news) - len(items), ads
+    sure = {key: item for key, item in news.items() if item.confidence >= MIN_CONFIDENCE}
+    items = {key: item for key, item in sure.items() if item.topic in topics}
+
+    fresh = [item for item in analyzed.values() if item.published_at >= now - dedupe.WINDOW]
+    ads = sum(item.is_ad for item in fresh)
+    off_topic = sum(
+        not item.is_ad and item.confidence >= MIN_CONFIDENCE and item.topic not in topics
+        for item in fresh
+    )
+    return items, LeftOut(ads=ads, unsure=len(news) - len(sure), off_topic=off_topic)
+
+
+def show_topic_filter(topics: list[Topic], off_topic: int) -> None:
+    """Say how many items the filter left out. Without a filter, say nothing."""
+    if set(topics) != set(get_args(Topic)):
+        typer.echo(f"Topic filter left out {off_topic} items from the last 48 hours")
 
 
 @app.command()
@@ -182,10 +205,11 @@ def digest(
     now = datetime.now(UTC)
 
     with closing(db.open_database(settings.database_file, read_only=dry_run)) as connection:
-        items, unsure_news, ads = load_news(connection, now)
-        if unsure_news:
-            typer.echo(f"{unsure_news} items left out, Claude was not sure of them")
-        ads_line = f"Left out {ads} ads from the last 48 hours"
+        items, left_out = load_news(connection, settings.topics, now)
+        if left_out.unsure:
+            typer.echo(f"{left_out.unsure} items left out, Claude was not sure of them")
+        show_topic_filter(settings.topics, left_out.off_topic)
+        ads_line = f"Left out {left_out.ads} ads from the last 48 hours"
         sent = db.get_sent_ids(connection)
         unsure = dedupe.find_unsure_pairs(items, sent, db.get_pair_answers(connection))
 
@@ -200,7 +224,7 @@ def digest(
 
         answers = db.get_pair_answers(connection)
         stories = dedupe.find_new_stories(items, sent, answers, now)
-        messages = notify.build_messages(items, stories, ads, now)
+        messages = notify.build_messages(items, stories, left_out.ads, left_out.off_topic, now)
         merged = sum(len(story) - 1 for story in stories)
         plan = f"{len(stories)} stories in {len(messages)} messages, {merged} duplicates merged"
         if dry_run:
@@ -290,7 +314,8 @@ def report(
             else:
                 typer.echo(f"{source.name}: no icon that we accept")
 
-        items, unsure, ads = load_news(connection, now)
+        items, left_out = load_news(connection, settings.topics, now)
+        show_topic_filter(settings.topics, left_out.off_topic)
         answers = db.get_pair_answers(connection)
         # The report shows all fresh stories, also those that were already sent to Telegram.
         stories = dedupe.find_new_stories(items, set(), answers, now)
@@ -301,8 +326,9 @@ def report(
             [[items[item_id] for item_id in story] for story in stories],
             {source.name: db.get_icon(connection, source.url)[0] for source in sources},
             Numbers(
-                ads=ads,
-                unsure=unsure,
+                ads=left_out.ads,
+                unsure=left_out.unsure,
+                off_topic=left_out.off_topic,
                 cost=db.get_spent_today(connection, now),
                 tokens=db.get_tokens_today(connection, now),
             ),

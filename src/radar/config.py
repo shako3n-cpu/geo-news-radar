@@ -6,15 +6,29 @@ that is already set on the computer could be used by mistake.
 
 import tomllib
 from pathlib import Path
+from typing import Annotated, get_args
 
-from pydantic import Field, SecretStr, ValidationError
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import BeforeValidator, Field, SecretStr, ValidationError
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from radar.models import Source
+from radar.models import Source, Topic
+from radar.words import TOPIC_NAMES
 
 
 class ConfigError(Exception):
     """A problem in the settings that the user can fix."""
+
+
+def read_topics(text: str) -> list[Topic]:
+    """Turn "sport, culture" into our topics. A wrong name is an error, so no news is lost."""
+    topics = []
+    for number, name in enumerate(text.split(","), start=1):
+        topic = TOPIC_NAMES.get(name.strip().lower())
+        if topic is None:
+            # The wrong name itself is not repeated: it could be a key in the wrong line.
+            raise ValueError(f"name {number} in the list is unknown. Use: {', '.join(TOPIC_NAMES)}")
+        topics.append(topic)
+    return topics
 
 
 class Settings(BaseSettings):
@@ -36,6 +50,11 @@ class Settings(BaseSettings):
     claude_model: str = "claude-sonnet-5-6"
     daily_budget_usd: float = Field(default=0.50, gt=0, allow_inf_nan=False)
     max_items_per_run: int = Field(default=20, gt=0)
+    # The topics in the digest and in the report. All topics are still analysed and stored.
+    # NoDecode: the value is plain text with commas, not JSON.
+    topics: Annotated[list[Topic], NoDecode, BeforeValidator(read_topics)] = Field(
+        default=list(get_args(Topic)), validate_default=False
+    )
 
     sources_file: Path = Path("sources.toml")
     database_file: Path = Path("data/radar.db")

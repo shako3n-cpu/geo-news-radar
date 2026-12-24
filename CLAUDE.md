@@ -37,8 +37,8 @@ Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`
 - `src/radar/analyze.py`: Claude API calls
 - `src/radar/dedupe.py`: duplicate detection
 - `src/radar/notify.py`: Telegram messages
-- `src/radar/words.py`: Georgian dates and topic emoji
-- `src/radar/icons.py`: icons of the sources, PNG or ICO only
+- `src/radar/words.py`: Georgian dates, topic emoji and the topic names for `.env`
+- `src/radar/icons.py`: icons of the sources, only PNG, JPEG or ICO
 - `src/radar/report.py`: HTML report, with its page, style and script in `templates/`
 - `src/radar/label.py`: the hand-labelled sample
 - `src/radar/evaluate.py`: compares Claude's topics with the labels

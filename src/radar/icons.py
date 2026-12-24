@@ -27,11 +27,16 @@ WORDPRESS_LOGO = "6bdb369337ac2496761c6f063bffea0aa6a91d4662279c399071a468251f51
 KEEP_ICON = timedelta(days=30)
 RETRY_AFTER = timedelta(days=1)  # when we have no icon yet
 
+# The JPEG blocks that contain the width and height: baseline, extended and progressive.
+JPEG_SIZE_BLOCKS = {0xC0, 0xC1, 0xC2}
+
 
 def get_image_type(body: bytes) -> str:
-    """Return "png" or "x-icon", or "" if the file is not a correct PNG or ICO."""
+    """Return "png", "jpeg" or "x-icon", or "" if the file is not a correct one of these."""
     if is_png(body):
         return "png"
+    if is_jpeg(body):
+        return "jpeg"
     if is_ico(body):
         return "x-icon"
     return ""
@@ -43,6 +48,26 @@ def is_png(body: bytes) -> bool:
         return False
     width = int.from_bytes(body[16:20], "big")
     height = int.from_bytes(body[20:24], "big")
+    return is_icon_size(width, height)
+
+
+def is_jpeg(body: bytes) -> bool:
+    """A JPEG is a row of blocks: 255, the kind, the length. We look for the one with the size."""
+    if body[:3] != b"\xff\xd8\xff":
+        return False
+    start = 2
+    while start + 9 <= len(body) and body[start] == 0xFF:
+        if body[start + 1] in JPEG_SIZE_BLOCKS:
+            height = int.from_bytes(body[start + 5 : start + 7], "big")
+            width = int.from_bytes(body[start + 7 : start + 9], "big")
+            return is_icon_size(width, height)
+        # The length does not include the first two bytes of the block.
+        start += 2 + int.from_bytes(body[start + 2 : start + 4], "big")
+    return False
+
+
+def is_icon_size(width: int, height: int) -> bool:
+    """A small file can hold a huge image that fills the memory, so the size is limited."""
     return 1 <= width <= MAX_ICON_SIDE and 1 <= height <= MAX_ICON_SIDE
 
 
@@ -85,7 +110,7 @@ def update_icon(connection: sqlite3.Connection, source: Source, now: datetime) -
         logging.warning("%s: no icon, %s", source.name, error)
         return False
     if not icon.body or not get_image_type(icon.body):
-        logging.warning("%s: no icon, the file is not a PNG or an ICO", source.name)
+        logging.warning("%s: no icon, the file is not a PNG, a JPEG or an ICO", source.name)
         return False
     if hashlib.sha256(icon.body).hexdigest() == WORDPRESS_LOGO:
         logging.warning("%s: no icon, only the WordPress logo", source.name)

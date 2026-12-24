@@ -21,7 +21,11 @@ SUMMARIES = ["ერთი ორი სამი", "ვაშლი მსხ�
 
 
 def add_items(
-    *titles: str, confidence: float = 0.9, hours_ago: int = 1, is_ad: bool = False
+    *titles: str,
+    confidence: float = 0.9,
+    hours_ago: int = 1,
+    is_ad: bool = False,
+    topic: str = "პოლიტიკა",
 ) -> None:
     """Store analysed items. Every item is from another source."""
     connection = db.open_database(FILE)
@@ -37,7 +41,9 @@ def add_items(
         )
         db.save_items(connection, "https://news.example/feed", [item], "", "", now)
         summary = SUMMARIES[number % len(SUMMARIES)]
-        entry = make_entry(number, summary_ka=summary, confidence=confidence, is_ad=is_ad)
+        entry = make_entry(
+            number, summary_ka=summary, confidence=confidence, is_ad=is_ad, topic=topic
+        )
         db.save_analysis(connection, Analysis.model_validate(entry), now)
     connection.close()
 
@@ -166,6 +172,39 @@ def test_ads_are_counted_but_not_sent(chat: list[str], monkeypatch: pytest.Monke
 
     result = CliRunner().invoke(cli.app, ["digest"])
     assert result.output.endswith("No new stories to send\nLeft out 2 ads from the last 48 hours\n")
+
+
+def test_topic_filter_leaves_items_out_and_counts_them(
+    chat: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RADAR_TOPICS", "sport,culture")
+    fake = run(monkeypatch)
+    add_items(STUDENTS, PUPILS)  # politics
+    add_items(APPLES, topic="სპორტი")
+    add_items("სხვა ამბავი", hours_ago=60)  # too old for this digest, so not counted
+    add_items("რეკლამა", is_ad=True)  # counted as an ad
+    add_items("უცნობი", confidence=0.3)  # counted as unsure
+    dry = CliRunner().invoke(cli.app, ["digest", "--dry-run"])
+    assert "Would send 1 stories" in dry.output
+
+    result = CliRunner().invoke(cli.app, ["digest"])
+    assert "Topic filter left out 2 items from the last 48 hours" in result.output
+    assert "1 items left out, Claude was not sure" in result.output
+    assert "Left out 1 ads" in result.output
+    assert "Sent 1 stories" in result.output
+    assert "სპორტი" in chat[0] and "პოლიტიკა" not in chat[0]
+    assert "2 გამოტოვა თემების ფილტრმა" in chat[0]
+    assert fake.requests == []  # no money is spent on comparing items that are not shown
+    count = sqlite3.connect(FILE).execute("SELECT COUNT(*) FROM analyses")
+    assert count.fetchone() == (6,)  # everything stays in the database
+    assert sent_ids() == {3}  # so the others can still be sent after a change of the filter
+
+
+def test_without_a_filter_nothing_is_said_about_it(chat: list[str]) -> None:
+    add_items(APPLES)
+    result = CliRunner().invoke(cli.app, ["digest"])
+    assert "Topic filter" not in result.output
+    assert "ფილტრმა" not in chat[0]
 
 
 def test_rejected_message_can_be_sent_again(

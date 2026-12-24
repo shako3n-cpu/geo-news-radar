@@ -71,6 +71,7 @@ class Numbers:
 
     ads: int
     unsure: int
+    off_topic: int  # left out by the topic filter
     cost: float
     tokens: int
 
@@ -150,6 +151,7 @@ def build_report(
         merged=sum(len(story) - 1 for story in stories),
         ads=numbers.ads,
         unsure=numbers.unsure,
+        off_topic=numbers.off_topic,
         cost=numbers.cost,
         tokens=f"{numbers.tokens:,}".replace(",", " "),
     )

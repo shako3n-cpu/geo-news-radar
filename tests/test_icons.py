@@ -25,6 +25,13 @@ def make_png(width: int = 32, height: int = 32) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + header + b"\x00" * 20
 
 
+def make_jpeg(width: int = 32, height: int = 32, kind: int = 0xC0) -> bytes:
+    """The beginning of a JPEG: the JFIF block, and then the block with the size."""
+    jfif = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00" + b"\x00" * 9
+    size = b"\xff" + bytes([kind]) + struct.pack(">HBHH", 11, 8, height, width) + b"\x00" * 4
+    return b"\xff\xd8" + jfif + size + b"\x00" * 20
+
+
 def make_ico(image: bytes, offset: int = 22, size: int | None = None, count: int = 1) -> bytes:
     size = len(image) if size is None else size
     entry = struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, size, offset)
@@ -59,8 +66,10 @@ def fake_site(
 # --- What the file really is ---
 
 
-def test_png_and_ico_are_accepted() -> None:
+def test_png_jpeg_and_ico_are_accepted() -> None:
     assert get_image_type(make_png()) == "png"
+    assert get_image_type(make_jpeg()) == "jpeg"
+    assert get_image_type(make_jpeg(kind=0xC2)) == "jpeg"  # progressive
     assert get_image_type(make_ico(BITMAP)) == "x-icon"
     assert get_image_type(make_ico(make_png())) == "x-icon"
 
@@ -72,7 +81,15 @@ def test_png_and_ico_are_accepted() -> None:
         SVG,
         b'<?xml version="1.0"?>' + SVG,
         b"<html>not found</html>",
-        b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 50,  # JPEG
+        b"\xff\xd8\xff",  # only the first bytes of a JPEG
+        b"\xff\xd8\xff" + SVG,
+        b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 50,  # a JPEG without a size
+        b"\xff\xd8" + b"\xff\xe0\x00\x00" * 50,  # blocks without a length
+        make_jpeg()[:28],  # cut in the middle of the size
+        make_jpeg(kind=0xC4),  # another kind of block
+        make_jpeg(width=0),
+        make_jpeg(width=50_000),
+        make_jpeg(height=50_000),
         b"GIF89a" + b"\x00" * 50,
         b"\x89PNG\r\n\x1a\n",  # only the signature
         b"\x89PNG\r\n\x1a\n" + SVG,
@@ -137,6 +154,14 @@ def test_bad_answer_gives_no_icon_and_keeps_the_old_one(
     db.save_icon(connection, SOURCE.url, make_png())
     assert not update_icon(connection, SOURCE, NOW)
     assert db.get_icon(connection, SOURCE.url)[0] == make_png()
+
+
+def test_jpeg_icon_is_stored_even_if_its_name_is_ico(
+    connection: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_site(monkeypatch, lambda request: httpx.Response(200, content=make_jpeg()))
+    assert update_icon(connection, SOURCE, NOW)
+    assert db.get_icon(connection, SOURCE.url)[0] == make_jpeg()
 
 
 def test_icon_on_an_internal_address_is_not_requested(
