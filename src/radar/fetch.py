@@ -24,7 +24,7 @@ import httpx
 from radar.clean import MAX_INPUT, clean_text
 from radar.models import MAX_DESCRIPTION, MAX_LINK, MAX_TITLE, NewsItem, Source
 
-USER_AGENT = "GeoNewsRadar/0.1 (RSS reader; +https://github.com/shako3n-cpu/geo-news-radar)"
+USER_AGENT = "GeoNewsRadar/0.1 (RSS reader)"
 TIMEOUT_SECONDS = 10  # the longest wait for the next piece of an answer
 TOTAL_SECONDS = 30  # the longest time for a whole download, redirects included
 MAX_BYTES = 5 * 1024 * 1024

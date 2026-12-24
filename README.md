@@ -59,6 +59,8 @@ uv run python docs/sample_report.py
 
 The last command saves the page from the picture above as `reports/sample.html`. Open it in a browser.
 
+`radar collect` asks each site at most once in 15 minutes. If you start it again sooner, it says "skipped".
+
 **2. With your keys**
 
 Copy `.env.example` to `.env` and fill in the first three lines:
