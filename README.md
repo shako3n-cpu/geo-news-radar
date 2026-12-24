@@ -31,6 +31,7 @@ Simple rules decide most duplicates. `radar digest` asks Claude only about the p
 
 | Command | What it does | Costs money |
 |---|---|---|
+| `radar run` | Runs the next four commands, one after another | yes |
 | `radar collect` | Collects new items | no |
 | `radar analyze` | Writes a summary, topic, organisations and places for each new item | yes |
 | `radar digest` | Sends the new stories to Telegram | a little, for unclear duplicates |
@@ -67,11 +68,20 @@ Copy `.env.example` to `.env` and fill in the first three lines:
 - the ID of your own chat, not of the bot. Send `/start` to your bot first, or it is not allowed to write to you.
 
 ```bash
+uv run radar run --dry-run
+uv run radar run
+```
+
+`radar run` collects the news, asks Claude, sends the digest and creates `reports/report.html`. If a key is missing, it stops before the first step. If one step fails, the others still run. You can also start each step alone:
+
+```bash
 uv run radar analyze
 uv run radar digest --dry-run
 uv run radar digest
 uv run radar report
 ```
+
+One run analyses at most 20 new items, the newest first (`RADAR_MAX_ITEMS_PER_RUN`).
 
 `RADAR_TOPICS` in `.env` chooses the topics in the digest and the report, for example `RADAR_TOPICS=technology,sport,culture`. All items are still analysed and stored, and the program says how many the filter left out.
 
@@ -82,7 +92,10 @@ docker compose build
 docker compose run --rm radar collect --dry-run
 docker compose run --rm radar collect
 docker compose run --rm radar report
+docker compose run --rm radar run
 ```
+
+The last command needs the keys in `.env`.
 
 The database and `report.html` are in the `data` folder. On Linux, run `mkdir -p data` first: the program has user ID 1000 and needs a folder that this user can write to. `radar label` and `radar eval` are not set up for Docker.
 
@@ -118,7 +131,7 @@ Measured on 24 December 2026 with `claude-sonnet-5-6`, at $2 per million input t
 
 ## Known limits
 
-- There is no single command for everything and no schedule. You run the commands one by one.
+- There is no schedule. You start `radar run` yourself.
 - Only five sources, and their range of views is narrow. I found no working RSS feed for pro-government media or the public broadcaster.
 - Claude sees only the title and the short RSS description. Publika sends only titles, so its summaries are very short.
 - Summaries can be wrong. The link to the original is always there.

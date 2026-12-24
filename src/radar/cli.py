@@ -341,6 +341,37 @@ def report(
 
 
 @app.command()
+def run(
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Show the plan of every step. Nothing is paid for or sent."),
+    ] = False,
+) -> None:
+    """Run collect, analyze, digest and report, one after another. This costs money."""
+    settings = load_settings()
+    if not dry_run:
+        # All keys are checked first, so that we do not pay Claude for a digest we cannot send.
+        require_secret(settings.anthropic_api_key, "RADAR_ANTHROPIC_API_KEY")
+        require_secret(settings.telegram_bot_token, "RADAR_TELEGRAM_BOT_TOKEN")
+        require_secret(settings.telegram_chat_id, "RADAR_TELEGRAM_CHAT_ID")
+
+    steps = {"collect": collect, "analyze": analyze, "digest": digest, "report": report}
+    failed = []
+    for name, step in steps.items():
+        typer.echo(f"\n== {name} ==")
+        try:
+            step(dry_run=dry_run)
+        except typer.Exit as stop:
+            # The step has already said what went wrong. The next steps can still use the news
+            # that is in the database.
+            if stop.exit_code != 0:
+                failed.append(name)
+    if failed:
+        typer.echo(f"\nFailed: {', '.join(failed)}", err=True)
+        raise typer.Exit(1)
+
+
+@app.command()
 def label(
     dry_run: Annotated[
         bool,

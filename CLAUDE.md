@@ -14,6 +14,7 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 | Install | `uv sync` |
 | Turn on commit checks | `uv run pre-commit install` |
 | Run | `uv run radar --help` |
+| Collect, analyse, send and report in one go (costs money) | `uv run radar run` (plan only: `--dry-run`) |
 | Collect news | `uv run radar collect` (plan only: `--dry-run`) |
 | Analyse with Claude (costs money) | `uv run radar analyze` (plan only: `--dry-run`) |
 | Send the digest to Telegram (may cost a little) | `uv run radar digest` (preview only: `--dry-run`) |
@@ -21,8 +22,7 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 | Label 50 items by hand | `uv run radar label` (progress only: `--dry-run`) |
 | Measure the accuracy (costs money) | `uv run radar eval` (plan only: `--dry-run`) |
 | Test | `uv run pytest` |
-| Lint | `uv run ruff check .` |
-| Format | `uv run ruff format .` |
+| Lint and format | `uv run ruff check .` and `uv run ruff format .` |
 | Type check | `uv run mypy src tests docs` |
 | Security checks | `uv run bandit -r src` and `uv run pip-audit --skip-editable` |
 | Sample report with invented news | `uv run python docs/sample_report.py` |
