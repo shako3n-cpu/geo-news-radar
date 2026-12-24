@@ -17,6 +17,7 @@ data/
 reports/
 # The hand-labelled sample: it has titles and descriptions from other sites
 evals/sample.*
+evals/predictions.*
 
 # Python
 .venv/

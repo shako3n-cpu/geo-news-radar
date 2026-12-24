@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     database_file: Path = Path("data/radar.db")
     report_file: Path = Path("reports/report.html")
     sample_file: Path = Path("evals/sample.json")
+    predictions_file: Path = Path("evals/predictions.json")
 
 
 def load_settings() -> Settings:

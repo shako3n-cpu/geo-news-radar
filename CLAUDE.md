@@ -19,13 +19,14 @@ It merges duplicate stories, sends a digest to Telegram and creates a local HTML
 | Send the digest to Telegram (may cost a little) | `uv run radar digest` (preview only: `--dry-run`) |
 | Create the HTML report | `uv run radar report` (plan only: `--dry-run`) |
 | Label 50 items by hand | `uv run radar label` (progress only: `--dry-run`) |
+| Measure the accuracy (costs money) | `uv run radar eval` (plan only: `--dry-run`) |
 | Test | `uv run pytest` |
 | Lint | `uv run ruff check .` |
 | Format | `uv run ruff format .` |
 | Type check | `uv run mypy src tests` |
 
 ## Structure
-Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`, `models.py`, `clean.py`, `fetch.py`, `db.py`, `budget.py`, `analyze.py`, `dedupe.py`, `notify.py`, `words.py`, `icons.py`, `report.py`, `label.py`.
+Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`, `models.py`, `clean.py`, `fetch.py`, `db.py`, `budget.py`, `analyze.py`, `dedupe.py`, `notify.py`, `words.py`, `icons.py`, `report.py`, `label.py`, `evaluate.py`.
 
 - `src/radar/cli.py`: the `radar` commands
 - `src/radar/config.py`: settings from `.env` (every name starts with `RADAR_`) and the list in `sources.toml`
@@ -39,7 +40,8 @@ Modules are added stage by stage. Ready now: `cli.py`, `config.py`, `logsafe.py`
 - `src/radar/words.py`: Georgian dates and topic emoji
 - `src/radar/icons.py`: icons of the sources, PNG or ICO only
 - `src/radar/report.py`: HTML report, with its page, style and script in `templates/`
-- `src/radar/label.py`: the sample for measuring accuracy
+- `src/radar/label.py`: the hand-labelled sample
+- `src/radar/evaluate.py`: compares Claude's topics with the labels
 - `src/radar/budget.py`: spending limit
 - `src/radar/logsafe.py`: hides secrets in logs
 - `tests/`: tests, `evals/`: hand-labelled sample (not in git), `docs/`: documentation

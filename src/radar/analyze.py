@@ -172,6 +172,21 @@ def read_answer(text: str, items: dict[int, NewsItem]) -> dict[int, Analysis]:
     return good
 
 
+def ask_about_items(
+    client: anthropic.Anthropic,
+    connection: sqlite3.Connection,
+    items: dict[int, NewsItem],
+    model: str,
+    daily_budget: float,
+) -> dict[int, Analysis]:
+    """Ask Claude about a few items in one paid call and return the correct analyses."""
+    message = build_message(items)
+    text = ask_claude(
+        client, connection, SYSTEM_PROMPT, message, OUTPUT_CONFIG, model, daily_budget
+    )
+    return read_answer(text, items)
+
+
 def analyze_batch(
     client: anthropic.Anthropic,
     connection: sqlite3.Connection,
@@ -180,15 +195,7 @@ def analyze_batch(
     daily_budget: float,
 ) -> tuple[int, int]:
     """Analyse a few items in one call. Return how many are done and how many failed."""
-
-    def ask(some_items: dict[int, NewsItem]) -> dict[int, Analysis]:
-        message = build_message(some_items)
-        text = ask_claude(
-            client, connection, SYSTEM_PROMPT, message, OUTPUT_CONFIG, model, daily_budget
-        )
-        return read_answer(text, some_items)
-
-    good = ask(items)
+    good = ask_about_items(client, connection, items, model, daily_budget)
     for analysis in good.values():
         db.save_analysis(connection, analysis, datetime.now(UTC))
 
@@ -198,7 +205,7 @@ def analyze_batch(
         if item_id in good:
             continue
         # The second and last try is for this item alone, so a bad item cannot harm others.
-        second = ask({item_id: item})
+        second = ask_about_items(client, connection, {item_id: item}, model, daily_budget)
         if item_id in second:
             db.save_analysis(connection, second[item_id], datetime.now(UTC))
             done += 1

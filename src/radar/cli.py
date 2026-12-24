@@ -15,12 +15,12 @@ from typing import Annotated, get_args
 import anthropic
 import typer
 
-from radar import db, dedupe, icons, notify
+from radar import db, dedupe, evaluate, icons, notify
 from radar.analyze import BATCH_SIZE, analyze_batch, new_client
 from radar.budget import BudgetError, get_cost
 from radar.config import ConfigError, Settings, load_settings, load_sources, require_secret
 from radar.fetch import FetchError, download, parse_feed
-from radar.label import Sample, load_sample, make_sample, save_sample
+from radar.label import Sample, load_sample, make_sample, save_json
 from radar.logsafe import setup_logging
 from radar.models import AnalyzedItem, Source, Topic
 from radar.report import Numbers, build_report
@@ -332,7 +332,7 @@ def label(
         if dry_run:
             typer.echo(f"Would save {len(sample.items)} random items to {path}")
             return
-        save_sample(path, sample)
+        save_json(path, sample)
 
     done = sum(item.topic is not None for item in sample.items)
     typer.echo(f"{done} of {len(sample.items)} items are labelled")
@@ -364,8 +364,62 @@ def ask_for_topics(sample: Sample, path: Path) -> None:
         else:
             typer.echo(f"Please type a number from 1 to {len(topics)}, b or q")
             continue
-        save_sample(path, sample)
+        save_json(path, sample)
     typer.echo("All items are labelled. Thank you!")
+
+
+@app.command("eval")
+def evaluate_topics(
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Show the plan. No calls to Claude, and nothing is saved."),
+    ] = False,
+) -> None:
+    """Measure how often Claude agrees with your labels. This costs money."""
+    settings = load_settings()
+    model = settings.claude_model
+    limit = settings.daily_budget_usd
+    get_cost(model, 0, 0)  # stops here if we do not know the price of the model
+    if not settings.sample_file.exists():
+        raise ConfigError("There is no sample yet. Run radar label first.")
+    sample = load_sample(settings.sample_file)
+    unlabelled = sum(item.topic is None for item in sample.items)
+    predictions = evaluate.load_predictions(settings.predictions_file, model)
+    missing = len(evaluate.get_missing(sample, predictions))
+
+    if dry_run:
+        typer.echo(f"{unlabelled} of {len(sample.items)} items still need your label")
+        typer.echo(f"Would send {missing} items to {model}, {BATCH_SIZE} in one call")
+        return
+    # Claude is asked only at the end, so its topics cannot influence the person.
+    if unlabelled:
+        raise ConfigError(f"{unlabelled} items have no label yet. Run radar label first.")
+
+    if missing:
+        client = new_client(require_secret(settings.anthropic_api_key, "RADAR_ANTHROPIC_API_KEY"))
+        with closing(db.open_database(settings.database_file)) as connection:
+            before = db.get_spent_today(connection, datetime.now(UTC))
+            problem = ""
+            try:
+                evaluate.ask_for_predictions(
+                    client, connection, sample, predictions, settings.predictions_file, limit
+                )
+            except BudgetError as error:
+                problem = str(error)
+            except anthropic.APIError as error:
+                # Through the log, because it hides secrets.
+                logging.error("Claude API: %s: %s", type(error).__name__, error)
+                problem = "Claude did not answer"
+            spent = db.get_spent_today(connection, datetime.now(UTC))
+        typer.echo(f"Cost: ${spent - before:.4f}. Spent today: ${spent:.4f} of ${limit:.2f}")
+        if problem:
+            # A result from a part of the sample could mislead, so none is shown.
+            missing = len(evaluate.get_missing(sample, predictions))
+            typer.echo(
+                f"{problem}. {missing} items are left. Run the command again later.", err=True
+            )
+            raise typer.Exit(1)
+    typer.echo(evaluate.describe_result(sample, predictions))
 
 
 def main() -> None:

@@ -46,9 +46,9 @@ def load_sample(path: Path) -> Sample:
         ) from None
 
 
-def save_sample(path: Path, sample: Sample) -> None:
+def save_json(path: Path, data: BaseModel) -> None:
     """Write a new file first and then swap the two, so that a stop never damages the answers."""
     path.parent.mkdir(parents=True, exist_ok=True)
     new_file = path.with_suffix(".tmp")
-    new_file.write_text(sample.model_dump_json(indent=2), encoding="utf-8", newline="\n")
+    new_file.write_text(data.model_dump_json(indent=2), encoding="utf-8", newline="\n")
     new_file.replace(path)
