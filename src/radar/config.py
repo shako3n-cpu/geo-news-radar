@@ -4,8 +4,13 @@ Every name starts with RADAR_. Without this prefix, a general ANTHROPIC_API_KEY
 that is already set on the computer could be used by mistake.
 """
 
+import tomllib
+from pathlib import Path
+
 from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from radar.models import Source
 
 
 class ConfigError(Exception):
@@ -31,6 +36,9 @@ class Settings(BaseSettings):
     claude_model: str = "claude-sonnet-5-6"
     daily_budget_usd: float = Field(default=0.50, gt=0)
 
+    sources_file: Path = Path("sources.toml")
+    database_file: Path = Path("data/radar.db")
+
 
 def load_settings() -> Settings:
     """Read the settings, or stop with a message that names the wrong ones."""
@@ -43,6 +51,20 @@ def load_settings() -> Settings:
             problems.append(f"{name}: {item['msg']}")
         # "from None" hides the original error, so its details are not printed.
         raise ConfigError("Wrong settings in .env: " + "; ".join(problems)) from None
+
+
+def load_sources(path: Path) -> list[Source]:
+    """Read the list of news sources from sources.toml."""
+    try:
+        with path.open("rb") as file:
+            sources = [Source(**entry) for entry in tomllib.load(file)["sources"]]
+    except FileNotFoundError:
+        raise ConfigError(f"{path} was not found. Run radar in the project folder.") from None
+    except (tomllib.TOMLDecodeError, KeyError, TypeError, ValidationError) as error:
+        raise ConfigError(f"Cannot read {path}: {error}") from None
+    if not sources:
+        raise ConfigError(f"{path} has no sources.")
+    return sources
 
 
 def require_secret(value: SecretStr, name: str) -> str:

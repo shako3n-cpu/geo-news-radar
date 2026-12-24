@@ -3,7 +3,10 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
-from radar.config import ConfigError, load_settings, require_secret
+from radar.config import ConfigError, load_settings, load_sources, require_secret
+from radar.fetch import is_allowed_url
+
+PROJECT_FOLDER = Path(__file__).parent.parent
 
 
 def test_defaults_work_without_env_file() -> None:
@@ -51,3 +54,22 @@ def test_missing_secret_stops_with_clear_error(value: str) -> None:
 
 def test_existing_secret_is_returned() -> None:
     assert require_secret(SecretStr(" my-fake-key "), "ANY_NAME") == "my-fake-key"
+
+
+def test_real_sources_file_is_correct() -> None:
+    sources = load_sources(PROJECT_FOLDER / "sources.toml")
+    assert len(sources) >= 3
+    for source in sources:
+        assert is_allowed_url(source.url, source.domains)
+
+
+@pytest.mark.parametrize("text", ["", "sources = []", "[[sources]]\nname = 'x'", "not toml"])
+def test_wrong_sources_file_gives_clear_error(text: str) -> None:
+    Path("sources.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match="sources.toml"):
+        load_sources(Path("sources.toml"))
+
+
+def test_missing_sources_file_gives_clear_error() -> None:
+    with pytest.raises(ConfigError, match="was not found"):
+        load_sources(Path("sources.toml"))

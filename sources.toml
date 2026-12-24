@@ -1,0 +1,34 @@
+# News sources. The program contacts only the addresses listed here.
+#
+# url:     the RSS feed
+# domains: the only host names allowed for the feed, its redirects and its article links
+#
+# Before adding a source, check that the feed works and that robots.txt and the
+# site's terms allow this use. Checked on 24 December 2026.
+#
+# Not used: civil.ge. Its robots.txt blocks all bots that are not on its list.
+
+[[sources]]
+name = "Netgazeti"  # terms allow the RSS title and first paragraph, with a link
+url = "https://netgazeti.ge/feed/"
+domains = ["netgazeti.ge"]
+
+[[sources]]
+name = "Publika"
+url = "https://publika.ge/feed/"
+domains = ["publika.ge"]
+
+[[sources]]
+name = "On.ge"  # general news and technology; terms allow short quotes with a link
+url = "https://on.ge/rss"
+domains = ["on.ge"]
+
+[[sources]]
+name = "Tabula"  # robots.txt allows search and AI answers, but not AI training
+url = "https://tabula.ge/rss"
+domains = ["tabula.ge"]
+
+[[sources]]
+name = "Marketer"  # business and marketing
+url = "https://www.marketer.ge/feed/"
+domains = ["www.marketer.ge"]
